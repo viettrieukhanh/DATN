@@ -1,0 +1,50 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  button,
+  input,
+  select,
+  textarea {
+    font-family: 'Roboto', sans-serif;
+  }
+
+  body {
+    @apply bg-background text-textPrimary font-sans antialiased overflow-hidden;
+  }
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-[#c5d6d0] rounded-full;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-[#94ada5];
+}
+
+/* Custom MapLibre Popup matching WebGIS design tokens */
+.webgis-popup .maplibregl-popup-content {
+  padding: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid #d8e4e0;
+  box-shadow: 0 12px 28px rgba(15, 36, 31, 0.18);
+  background: #ffffff;
+}
+
+.webgis-popup.maplibregl-popup-anchor-bottom .maplibregl-popup-tip {
+  border-top-color: #ffffff;
+}

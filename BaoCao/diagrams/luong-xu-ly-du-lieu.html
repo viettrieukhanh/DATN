@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kiến trúc Luồng Xử lý &amp; Kiểm duyệt Dữ liệu</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', 'Segoe UI', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', Georgia, serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1280px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 1280px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Architecture · Data &amp; Review Pipeline</p>
+    <h1>Luồng Xử lý &amp; Kiểm duyệt Dữ liệu WebGIS Thái Nguyên</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="luong-xu-ly-du-lieu-title luong-xu-ly-du-lieu-desc">
+        <title id="luong-xu-ly-du-lieu-title">Luồng Xử lý &amp; Kiểm duyệt Dữ liệu WebGIS</title>
+        <desc id="luong-xu-ly-du-lieu-desc">Sơ đồ kiến trúc dữ liệu đi từ nguồn .gdb 1:25.000, DEM và Sentinel-2 qua PostGIS, Static Tiles và Express API tới WebGIS và quy trình xác nhận, kiểm duyệt trên /admin/.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- ==================== ZONES (drawn before arrows & nodes) ==================== -->
+        <!-- Zone 1: Data Sources -->
+        <rect x="40" y="56" width="264" height="532" rx="8"
+              fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <rect x="52" y="60" width="104" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="104" y="69" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.14em">NGUỒN DỮ LIỆU</text>
+
+        <!-- Zone 2: Storage & API Backend -->
+        <rect x="384" y="56" width="472" height="532" rx="8"
+              fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <rect x="396" y="60" width="160" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="476" y="69" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.14em">LƯU TRỮ &amp; DỊCH VỤ API</text>
+
+        <!-- Zone 3: WebGIS & Review Admin -->
+        <rect x="936" y="56" width="304" height="532" rx="8"
+              fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <rect x="948" y="60" width="152" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="1024" y="69" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.14em">HIỂN THỊ &amp; KIỂM DUYỆT</text>
+
+        <!-- ==================== ARROWS (drawn before boxes) ==================== -->
+        <!-- 1. SEN (280, 144) -> TILES (408, 144) -->
+        <line x1="280" y1="144" x2="408" y2="144" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 2. DEM (280, 300) -> TILES (408, 168) -->
+        <path d="M 280,300 H 336 Q 344,300 344,292 V 176 Q 344,168 352,168 H 408"
+              fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 3. DEM (280, 320) -> API (644, 320) -->
+        <line x1="280" y1="320" x2="644" y2="320" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+
+        <!-- 4. GDB (280, 496) -> PG (408, 496) -->
+        <line x1="280" y1="496" x2="408" y2="496" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 5. PG (612, 496) -> API bottom (736, 360) -->
+        <path d="M 612,496 H 728 Q 736,496 736,488 V 360"
+              fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 6. TILES (612, 144) -> WEB (960, 144) -->
+        <line x1="612" y1="144" x2="960" y2="144" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- 7. API (832, 320) -> WEB (960, 168) -->
+        <path d="M 832,320 H 888 Q 896,320 896,312 V 176 Q 896,168 904,168 H 960"
+              fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+
+        <!-- 8. WEB bottom (1088, 184) -> PROP top (1088, 280) -->
+        <line x1="1088" y1="184" x2="1088" y2="280" stroke="#bf4520" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+
+        <!-- 9. PROP bottom (1088, 360) -> ADMIN top (1088, 456) -->
+        <line x1="1088" y1="360" x2="1088" y2="456" stroke="#bf4520" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+
+        <!-- ==================== ARROW LABELS (6-10px gap from stroke) ==================== -->
+        <!-- 1. SEN -> TILES -->
+        <rect x="308" y="124" width="76" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="346" y="133" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TREES 2019-25</text>
+
+        <!-- 2. DEM -> TILES (8px right of vertical stroke x=344) -->
+        <rect x="352" y="226" width="68" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="386" y="235" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SLOPE / DEM</text>
+
+        <!-- 3. DEM -> API -->
+        <rect x="468" y="300" width="84" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="510" y="309" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ELEV · PROFILE</text>
+
+        <!-- 4. GDB -> PG -->
+        <rect x="308" y="476" width="72" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="344" y="485" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">OGR2OGR 4326</text>
+
+        <!-- 5. PG -> API -->
+        <rect x="644" y="476" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="674" y="485" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">POSTGIS SQL</text>
+
+        <!-- 6. TILES -> WEB -->
+        <rect x="744" y="124" width="80" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="784" y="133" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">RASTER / DEM</text>
+
+        <!-- 7. API -> WEB (8px left of vertical stroke x=896) -->
+        <rect x="812" y="238" width="76" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="850" y="247" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REST GEOJSON</text>
+
+        <!-- 8. WEB -> PROP (vertical: 10px gap to the right of x=1088) -->
+        <rect x="1098" y="226" width="96" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="1146" y="235" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">VERIFY / EDIT</text>
+
+        <!-- 9. PROP -> ADMIN (vertical: 10px gap to the right of x=1088) -->
+        <rect x="1098" y="402" width="104" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="1150" y="411" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REVIEW / EXPORT</text>
+
+        <!-- ==================== NODES ==================== -->
+
+        <!-- 1. SEN (Input) -->
+        <rect x="64" y="104" width="216" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="64" y="104" width="216" height="80" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <rect x="72" y="112" width="40" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
+        <text x="92" y="121" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">RASTER</text>
+        <text x="172" y="144" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Segoe UI', system-ui, sans-serif" text-anchor="middle">Esri LULC Sentinel-2</text>
+        <text x="172" y="162" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">2019-2025 (.tif, 10m)</text>
+
+        <!-- 2. DEM (Input) -->
+        <rect x="64" y="280" width="216" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="64" y="280" width="216" height="80" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <rect x="72" y="288" width="40" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
+        <text x="92" y="297" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">DEM</text>
+        <text x="172" y="320" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Segoe UI', system-ui, sans-serif" text-anchor="middle">DEM mới &amp; Slope</text>
+        <text x="172" y="338" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">merged_dem / slope.tif</text>
+
+        <!-- 3. GDB (Input) -->
+        <rect x="64" y="456" width="216" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="64" y="456" width="216" height="80" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <rect x="72" y="464" width="44" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
+        <text x="94" y="473" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">VECTOR</text>
+        <text x="172" y="496" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Segoe UI', system-ui, sans-serif" text-anchor="middle">Địa danh 1:25.000 (.gdb)</text>
+        <text x="172" y="514" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Diem &amp; Tuyen (4 nhom)</text>
+
+        <!-- 4. TILES (Store) -->
+        <rect x="408" y="104" width="204" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="408" y="104" width="204" height="80" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <rect x="416" y="112" width="40" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+        <text x="436" y="121" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">TILES</text>
+        <text x="510" y="144" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Segoe UI', system-ui, sans-serif" text-anchor="middle">Static Tiles</text>
+        <text x="510" y="162" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">/tiles/* (DEM, Slope, Trees)</text>
+
+        <!-- 5. PG (Store) -->
+        <rect x="408" y="456" width="204" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="408" y="456" width="204" height="80" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <rect x="416" y="464" width="32" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+        <text x="432" y="473" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">DB</text>
+        <text x="510" y="496" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Segoe UI', system-ui, sans-serif" text-anchor="middle">PostgreSQL / PostGIS</text>
+        <text x="510" y="514" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">thainguyen_webgis_rung</text>
+
+        <!-- 6. API (Backend) -->
+        <rect x="644" y="280" width="188" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="644" y="280" width="188" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="652" y="288" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="668" y="297" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
+        <text x="738" y="320" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Segoe UI', system-ui, sans-serif" text-anchor="middle">Node.js / Express</text>
+        <text x="738" y="338" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">/api/* (:3001)</text>
+
+        <!-- 7. WEB (FOCAL CORAL #1) -->
+        <rect x="960" y="104" width="256" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="960" y="104" width="256" height="80" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <rect x="968" y="112" width="32" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.50)" stroke-width="0.8"/>
+        <text x="984" y="121" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">APP</text>
+        <text x="1208" y="176" fill="rgba(191,69,32,0.10)" font-size="32" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">01</text>
+        <text x="1088" y="144" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Segoe UI', system-ui, sans-serif" text-anchor="middle">WebGIS (MapLibre GL JS)</text>
+        <text x="1088" y="162" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Tra cuu · Xac nhan · Phan tich</text>
+
+        <!-- 8. PROP (FOCAL CORAL #2) -->
+        <rect x="960" y="280" width="256" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="960" y="280" width="256" height="80" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <rect x="968" y="288" width="44" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.50)" stroke-width="0.8"/>
+        <text x="990" y="297" fill="#bf4520" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">QUEUE</text>
+        <text x="1208" y="352" fill="rgba(191,69,32,0.10)" font-size="32" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end">02</text>
+        <text x="1088" y="320" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Segoe UI', system-ui, sans-serif" text-anchor="middle">Trạng thái &amp; Đề xuất sửa</text>
+        <text x="1088" y="338" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">de_xuat_* (cho_duyet)</text>
+
+        <!-- 9. ADMIN (Backend) -->
+        <rect x="960" y="456" width="256" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="960" y="456" width="256" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="968" y="464" width="44" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="990" y="473" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ADMIN</text>
+        <text x="1088" y="496" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Segoe UI', system-ui, sans-serif" text-anchor="middle">Phân hệ Quản trị (/admin/)</text>
+        <text x="1088" y="514" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Duyet &amp; Xuat .geojson</text>
+
+        <!-- ==================== LEGEND STRIP ==================== -->
+        <line x1="40" y1="640" x2="1240" y2="640" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <text x="40" y="656" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+
+        <rect x="40" y="672" width="14" height="10" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <text x="60" y="680" fill="#4f5d75" font-size="9" font-family="'Geist', 'Segoe UI', system-ui, sans-serif">Tương tác &amp; Hàng đợi đề xuất</text>
+
+        <rect x="256" y="672" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <text x="276" y="680" fill="#4f5d75" font-size="9" font-family="'Geist', 'Segoe UI', system-ui, sans-serif">Dữ liệu đầu vào (.gdb, DEM, Sentinel-2)</text>
+
+        <rect x="524" y="672" width="14" height="10" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="544" y="680" fill="#4f5d75" font-size="9" font-family="'Geist', 'Segoe UI', system-ui, sans-serif">Lưu trữ (PostGIS &amp; Tiles)</text>
+
+        <rect x="720" y="672" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="740" y="680" fill="#4f5d75" font-size="9" font-family="'Geist', 'Segoe UI', system-ui, sans-serif">Dịch vụ Backend &amp; Quản trị</text>
+
+        <line x1="924" y1="677" x2="948" y2="677" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <text x="956" y="680" fill="#4f5d75" font-size="9" font-family="'Geist', 'Segoe UI', system-ui, sans-serif">API / Truy vấn động</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>
