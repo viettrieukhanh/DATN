@@ -1,6 +1,24 @@
 const crypto = require('crypto');
 
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+const STANDARD_SESSION_IDLE_TTL_MS = 10 * 60 * 1000;
+const STRICT_SINGLE_SESSION_ROLES = Object.freeze(['quan_tri', 'quan_ly']);
+const STRICT_SESSION_IDLE_TTL_MS = 30 * 60 * 1000;
+
+function isStrictSingleSessionRole(role) {
+  return STRICT_SINGLE_SESSION_ROLES.includes(String(role || '').trim().toLowerCase());
+}
+
+function getSessionTtlMs(role) {
+  return isStrictSingleSessionRole(role) ? STRICT_SESSION_IDLE_TTL_MS : STANDARD_SESSION_IDLE_TTL_MS;
+}
+
+function isSessionActive(activeSessionId, sessionLastSeen, nowMs = Date.now(), ttlMs = STANDARD_SESSION_IDLE_TTL_MS) {
+  if (!activeSessionId || !sessionLastSeen) return false;
+  const ts = new Date(sessionLastSeen).getTime();
+  if (!Number.isFinite(ts)) return false;
+  return nowMs - ts <= ttlMs;
+}
 
 function getTokenSecret() {
   const raw = process.env.AUTH_TOKEN_SECRET || process.env.ADMIN_SECRET_KEY || '';
@@ -36,7 +54,7 @@ function base64UrlEncode(buf) {
   return Buffer.from(buf).toString('base64url');
 }
 
-function signAuthToken(user) {
+function signAuthToken(user, sessionId = null) {
   const secret = getTokenSecret();
   if (!secret) throw new Error('Thiếu khóa ký token (ADMIN_SECRET_KEY hoặc AUTH_TOKEN_SECRET).');
   const payload = {
@@ -44,6 +62,7 @@ function signAuthToken(user) {
     username: user.username,
     role: user.vai_tro,
     name: user.ho_ten,
+    ...(sessionId ? { sid: sessionId } : {}),
     exp: Date.now() + TOKEN_TTL_MS
   };
   const body = base64UrlEncode(JSON.stringify(payload));
@@ -76,6 +95,13 @@ function verifyAuthToken(token) {
 }
 
 module.exports = {
+  TOKEN_TTL_MS,
+  STANDARD_SESSION_IDLE_TTL_MS,
+  STRICT_SINGLE_SESSION_ROLES,
+  STRICT_SESSION_IDLE_TTL_MS,
+  isStrictSingleSessionRole,
+  getSessionTtlMs,
+  isSessionActive,
   hashPassword,
   verifyPassword,
   signAuthToken,

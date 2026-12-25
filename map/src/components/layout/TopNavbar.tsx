@@ -3,7 +3,7 @@ import { MapPin, Trees, Mountain, Database, ArrowRight, LogIn, LogOut, UserCircl
 import clsx from 'clsx';
 import { useAppStore } from '../../store/useAppStore';
 import { apiUrl } from '../../services/api';
-import { ROLE_META, type AuthUser, type ModuleMode } from '../../types/domain';
+import { type AuthUser, type ModuleMode } from '../../types/domain';
 
 const MODULE_TABS: { id: ModuleMode; label: string; icon: React.ReactNode }[] = [
   { id: 'places', label: 'Địa danh', icon: <MapPin className="w-4 h-4" /> },
@@ -31,6 +31,7 @@ export const TopNavbar: React.FC = () => {
   const [password, setPassword] = useState('');
   const [loginErr, setLoginErr] = useState<string | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
+  const [confirmForceLogin, setConfirmForceLogin] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -56,21 +57,33 @@ export const TopNavbar: React.FC = () => {
     };
   }, [statusOpen]);
 
-  async function handleLogin(e: React.FormEvent) {
-    e.preventDefault();
+  async function submitLogin(force = false) {
     setLoginBusy(true);
     setLoginErr(null);
     try {
       const res = await fetch(apiUrl('/api/auth/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: username.trim(), password })
+        body: JSON.stringify({ username: username.trim(), password, force })
       });
-      const payload = (await res.json()) as { success?: boolean; token?: string; user?: AuthUser; error?: string };
+      const payload = (await res.json()) as {
+        success?: boolean;
+        token?: string;
+        user?: AuthUser;
+        code?: string;
+        error?: string;
+      };
+      if (res.status === 409 && payload.code === 'SESSION_ACTIVE') {
+        setConfirmForceLogin(true);
+        setLoginErr(payload.error || 'Tài khoản này đang được sử dụng ở nơi khác.');
+        return;
+      }
       if (!res.ok || !payload.token || !payload.user) {
+        setConfirmForceLogin(false);
         setLoginErr(payload.error || 'Đăng nhập thất bại.');
         return;
       }
+      setConfirmForceLogin(false);
       setAuthSession(payload.token, payload.user);
       setLoginOpen(false);
       setUsername('');
@@ -82,10 +95,18 @@ export const TopNavbar: React.FC = () => {
     }
   }
 
-  const canAccessPortal = authUser?.vai_tro === 'quan_tri' || authUser?.vai_tro === 'bien_tap';
+  function handleLogin(e: React.FormEvent) {
+    e.preventDefault();
+    submitLogin(false);
+  }
+
+  const isAdmin = authUser?.vai_tro === 'quan_tri';
+  const isManager = authUser?.vai_tro === 'quan_ly';
+  const canAccessPortal = isAdmin || isManager || authUser?.vai_tro === 'bien_tap';
+  const portalBase = isAdmin ? '/admin/' : isManager ? '/phe-duyet/' : '/xu-ly/';
   const adminHref = selectedCommuneId
-    ? `/admin/?ma_xa=${encodeURIComponent(selectedCommuneId)}`
-    : '/admin/';
+    ? `${portalBase}?ma_xa=${encodeURIComponent(selectedCommuneId)}`
+    : portalBase;
 
   const tables = dataStatus?.tables || {};
   const readyCount = Object.values(tables).filter((t) => t.ready).length;
@@ -102,7 +123,7 @@ export const TopNavbar: React.FC = () => {
             </div>
             <div className="min-w-0">
               <span className="hidden sm:block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#0f766e]">
-                WEBGIS THÁI NGUYÊN · 1:25.000 &amp; SENTINEL-2
+                WEBGIS THÁI NGUYÊN
               </span>
               <h1 className="text-sm sm:text-base font-bold tracking-tight text-[#0f241f] truncate">
                 Địa danh &amp; <span className="text-[#0f766e] font-semibold">Lớp phủ Rừng</span>
@@ -136,69 +157,70 @@ export const TopNavbar: React.FC = () => {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
-            <div ref={popoverRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setStatusOpen((prev) => !prev)}
-                className="h-9 px-2.5 rounded-lg border border-[#d8e4e0] bg-[#f4f8f7] hover:bg-[#edf4f2] text-xs text-[#0f241f] flex items-center gap-1.5 transition-colors"
-                title="Trạng thái bảng dữ liệu PostGIS"
-              >
-                <Database className="w-3.5 h-3.5 text-[#0f766e]" />
-                <span className="hidden sm:inline font-mono">
-                  {totalTables > 0 ? `${readyCount}/${totalTables} bảng` : 'DB'}
-                </span>
-              </button>
+            {isAdmin && (
+              <div ref={popoverRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setStatusOpen((prev) => !prev)}
+                  className="h-9 px-2.5 rounded-lg border border-[#d8e4e0] bg-[#f4f8f7] hover:bg-[#edf4f2] text-xs text-[#0f241f] flex items-center gap-1.5 transition-colors"
+                  title="Trạng thái bảng dữ liệu PostGIS"
+                >
+                  <Database className="w-3.5 h-3.5 text-[#0f766e]" />
+                  <span className="hidden sm:inline font-mono">
+                    {totalTables > 0 ? `${readyCount}/${totalTables} bảng` : 'DB'}
+                  </span>
+                </button>
 
-              {statusOpen && (
-                <div className="absolute right-0 mt-2 w-72 bg-white border border-[#d8e4e0] rounded-xl shadow-lg p-3 z-50">
-                  <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#edf4f2]">
-                    <span className="text-xs font-semibold text-[#0f241f]">Trạng thái CSDL</span>
-                    <span className="text-[11px] font-mono text-[#0f766e]">
-                      {dataStatus?.database || 'DATN_TN'}
-                    </span>
+                {statusOpen && (
+                  <div className="absolute right-0 mt-2 w-72 bg-white border border-[#d8e4e0] rounded-xl shadow-lg p-3 z-50">
+                    <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#edf4f2]">
+                      <span className="text-xs font-semibold text-[#0f241f]">Trạng thái CSDL</span>
+                      <span className="text-[11px] font-mono text-[#0f766e]">
+                        {dataStatus?.database || 'DATN_TN'}
+                      </span>
+                    </div>
+                    <ul className="space-y-1.5 text-xs max-h-72 overflow-y-auto">
+                      {Object.entries(tables).map(([name, info]) => (
+                        <li key={name} className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[#0f241f] truncate">{name}</span>
+                          <span
+                            className={clsx(
+                              'px-1.5 py-0.5 rounded text-[11px] font-medium shrink-0',
+                              info.ready
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-amber-50 text-amber-700'
+                            )}
+                          >
+                            {info.ready ? `${info.count} dòng` : 'Chờ dữ liệu'}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
-                  <ul className="space-y-1.5 text-xs max-h-72 overflow-y-auto">
-                    {Object.entries(tables).map(([name, info]) => (
-                      <li key={name} className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[#0f241f] truncate">{name}</span>
-                        <span
-                          className={clsx(
-                            'px-1.5 py-0.5 rounded text-[11px] font-medium shrink-0',
-                            info.ready
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-amber-50 text-amber-700'
-                          )}
-                        >
-                          {info.ready ? `${info.count} dòng` : 'Chờ dữ liệu'}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
 
             {authUser ? (
               <div className="flex items-center gap-1.5">
                 <div className="hidden lg:flex items-center gap-1.5 h-9 px-2.5 rounded-lg bg-[#edf4f2] border border-[#0f766e]/25 text-xs text-[#0f241f]">
                   <UserCircle2 className="w-4 h-4 text-[#0f766e]" />
-                  <span className="font-medium max-w-[130px] truncate">{authUser.ho_ten}</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-white text-[#0f766e] font-semibold">
-                    {ROLE_META[authUser.vai_tro].shortLabel}
-                  </span>
+                  <span className="font-medium max-w-[160px] truncate">{authUser.ho_ten}</span>
                 </div>
                 {canAccessPortal && (
                   <a
                     href={adminHref}
                     className="h-9 px-3 rounded-lg bg-[#0f241f] hover:bg-[#0f766e] text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
                   >
-                    <span className="hidden sm:inline">{authUser.vai_tro === 'quan_tri' ? 'Quản trị' : 'Xử lý GIS'}</span>
+                    <span className="hidden sm:inline">
+                      {isAdmin ? 'Quản trị' : isManager ? 'Phê duyệt' : 'Xử lý GIS'}
+                    </span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </a>
                 )}
                 <button
                   type="button"
-                  onClick={logout}
+                  onClick={() => logout()}
                   title="Đăng xuất"
                   className="h-9 px-2.5 rounded-lg border border-[#d8e4e0] bg-white hover:bg-red-50 hover:text-red-700 hover:border-red-200 text-xs text-[#475e58] flex items-center gap-1 transition-colors"
                 >
@@ -210,6 +232,7 @@ export const TopNavbar: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setLoginErr(null);
+                  setConfirmForceLogin(false);
                   setLoginOpen(true);
                 }}
                 className="h-9 px-3 rounded-lg bg-[#0f766e] hover:opacity-90 text-white text-xs font-medium flex items-center gap-1.5 transition-opacity"
@@ -232,7 +255,10 @@ export const TopNavbar: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setLoginOpen(false)}
+                onClick={() => {
+                  setConfirmForceLogin(false);
+                  setLoginOpen(false);
+                }}
                 className="p-1 rounded hover:bg-[#d8e4e0] text-[#475e58]"
               >
                 <X className="w-4 h-4" />
@@ -246,7 +272,10 @@ export const TopNavbar: React.FC = () => {
                   required
                   autoFocus
                   value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  onChange={(e) => {
+                    setUsername(e.target.value);
+                    setConfirmForceLogin(false);
+                  }}
                   placeholder="VD: diachinh, bientap, admin"
                   className="w-full h-9 px-3 rounded-lg border border-[#d8e4e0] bg-[#f4f8f7] focus:outline-none focus:border-[#0f766e]"
                 />
@@ -257,23 +286,54 @@ export const TopNavbar: React.FC = () => {
                   type="password"
                   required
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    setConfirmForceLogin(false);
+                  }}
                   placeholder="••••••••"
                   className="w-full h-9 px-3 rounded-lg border border-[#d8e4e0] bg-[#f4f8f7] focus:outline-none focus:border-[#0f766e]"
                 />
               </div>
               {loginErr && (
-                <p className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                <p className={`text-[11px] rounded-lg px-2.5 py-1.5 border ${
+                  confirmForceLogin
+                    ? 'text-amber-900 bg-amber-50 border-amber-200'
+                    : 'text-red-700 bg-red-50 border-red-200'
+                }`}>
                   {loginErr}
                 </p>
               )}
-              <button
-                type="submit"
-                disabled={loginBusy}
-                className="w-full h-9 rounded-lg bg-[#0f766e] text-white font-semibold hover:opacity-90 disabled:opacity-50"
-              >
-                {loginBusy ? 'Đang xác thực...' : 'Đăng nhập'}
-              </button>
+              {confirmForceLogin ? (
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={loginBusy}
+                    onClick={() => submitLogin(true)}
+                    className="flex-1 h-9 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700 disabled:opacity-50"
+                  >
+                    {loginBusy ? 'Đang xử lý...' : 'Đăng nhập & Ngắt phiên cũ'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loginBusy}
+                    onClick={() => {
+                      setConfirmForceLogin(false);
+                      setLoginErr(null);
+                    }}
+                    className="px-3 h-9 rounded-lg border border-[#d8e4e0] bg-white text-[#475e58] font-medium hover:bg-[#edf4f2]"
+                  >
+                    Hủy
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={loginBusy}
+                  className="w-full h-9 rounded-lg bg-[#0f766e] text-white font-semibold hover:opacity-90 disabled:opacity-50"
+                >
+                  {loginBusy ? 'Đang xác thực...' : 'Đăng nhập'}
+                </button>
+              )}
             </form>
           </div>
         </div>

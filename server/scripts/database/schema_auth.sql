@@ -3,10 +3,11 @@
 -- Khong co dang ky cong khai: chi quan_tri tao / khoa tai khoan.
 -- Vai tro:
 --   - giao_vien : chi xem (tuong duong khach)
---   - kiem_lam  : chuyen trach lop phu rung / mat cat (mo rong tuong lai)
+--   - kiem_lam  : chuyen trach lop phu rung / mat cat
 --   - dia_chinh : gui yeu cau them/sua/xoa vao 2 bang de xuat
---   - bien_tap  : xuat de xuat ve ArcGIS/QGIS, nop lo .geojson cho duyet
---   - quan_tri  : phe duyet lo .geojson cap nhat CSDL goc, quan ly user & lop phu
+--   - bien_tap  : tiep thu/tu choi de xuat le, xuat ve ArcGIS/QGIS, nop lo .geojson
+--   - quan_ly   : doi chieu & phe duyet cuoi cung lo .geojson cap nhat CSDL goc
+--   - quan_tri  : quan tri he thong, tai khoan & giam sat CSDL
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS nguoi_dung (
@@ -15,12 +16,14 @@ CREATE TABLE IF NOT EXISTS nguoi_dung (
     password_hash TEXT NOT NULL,
     ho_ten        VARCHAR(120) NOT NULL,
     vai_tro       VARCHAR(20) NOT NULL
-        CHECK (vai_tro IN ('dia_chinh', 'kiem_lam', 'bien_tap', 'quan_tri', 'giao_vien')),
+        CHECK (vai_tro IN ('dia_chinh', 'kiem_lam', 'bien_tap', 'quan_ly', 'quan_tri', 'giao_vien')),
     ma_xa         VARCHAR(20) REFERENCES xa(ma_xa) ON UPDATE CASCADE ON DELETE SET NULL,
-    trang_thai    VARCHAR(20) NOT NULL DEFAULT 'hoat_dong'
+    trang_thai        VARCHAR(20) NOT NULL DEFAULT 'hoat_dong'
         CHECK (trang_thai IN ('hoat_dong', 'khoa')),
-    ngay_tao      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    ngay_cap_nhat TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    active_session_id VARCHAR(64),
+    session_last_seen TIMESTAMPTZ,
+    ngay_tao          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ngay_cap_nhat     TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_nguoi_dung_role ON nguoi_dung(vai_tro, trang_thai);

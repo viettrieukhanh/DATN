@@ -41,7 +41,7 @@ export function resolveForestComparePair(
 
 export type BaseMapKind = 'street' | 'satellite' | 'map4d';
 
-export type UserRole = 'dia_chinh' | 'bien_tap' | 'kiem_lam' | 'quan_tri' | 'giao_vien';
+export type UserRole = 'dia_chinh' | 'bien_tap' | 'quan_ly' | 'kiem_lam' | 'quan_tri' | 'giao_vien';
 
 export interface AuthUser {
   id: number;
@@ -62,18 +62,96 @@ export type PlaceGroup =
 
 export interface PlaceLayerMeta {
   label: string;
+  note?: string;
   color: string;
   textColor: string;
   haloColor: string;
   casingColor?: string;
   geomKind: 'point' | 'line';
+  minZoom: number;
   labelMinZoom: number;
 }
 
 export type VerificationStatus = 'chua_xac_nhan' | 'da_xac_nhan' | 'can_chinh_sua';
 
 export type ProposalAction = 'them' | 'sua' | 'xoa';
-export type ProposalMode = 'none' | 'add_point' | 'add_line';
+export type ProposalStatus = 'cho_xu_ly' | 'dang_xu_ly' | 'da_xu_ly' | 'tu_choi';
+export type LineEditKind = 'cat_bo' | 'tach' | 'noi_dai' | 'gop' | 'nan_chinh';
+export type ProposalMode =
+  | 'none'
+  | 'add_point'
+  | 'add_line'
+  | 'cut_line'
+  | 'extend_line'
+  | 'merge_line'
+  | 'reshape_line';
+
+export type MeasureMode = 'none' | 'distance' | 'area';
+
+export interface CoordinateJumpTarget {
+  lat: number;
+  lng: number;
+  label: string;
+}
+
+export interface ProposalRecord {
+  id: number;
+  kind: 'points' | 'lines';
+  source_table: PlaceGroup;
+  object_id: number | null;
+  loai_thao_tac: ProposalAction;
+  ma_xa: string | null;
+  ten_xa: string | null;
+  ten_hien_thi: string | null;
+  du_lieu_cu: Record<string, unknown> | null;
+  du_lieu_moi: Record<string, unknown> | null;
+  trang_thai: ProposalStatus;
+  ghi_chu: string | null;
+  ly_do_tu_choi: string | null;
+  nguoi_gui: string;
+  nguoi_xu_ly: string | null;
+  ngay_tao: string;
+  ngay_cap_nhat: string;
+  geom_cu: GeoJSON.Geometry | null;
+  geom_moi: GeoJSON.Geometry | null;
+}
+
+export interface ProposalHistoryRecord {
+  id: number;
+  proposal_id: number | null;
+  loai_de_xuat: 'points' | 'lines';
+  source_table: PlaceGroup;
+  object_id: number | null;
+  loai_thao_tac: ProposalAction;
+  ma_xa: string | null;
+  ten_xa: string | null;
+  ten_hien_thi: string | null;
+  ket_qua: 'da_cap_nhat' | 'tu_choi';
+  batch_id: number | null;
+  ghi_chu: string | null;
+  ly_do_tu_choi: string | null;
+  nguoi_gui: string;
+  nguoi_xu_ly: string | null;
+  nguoi_duyet_lo: string | null;
+  ngay_gui: string;
+  ngay_xu_ly: string | null;
+  ngay_luu_tru: string;
+}
+
+export const PROPOSAL_STATUS_META: Record<ProposalStatus, { label: string; color: string; bg: string }> = {
+  cho_xu_ly: { label: 'Chờ xử lý', color: '#d97706', bg: 'bg-amber-50 text-amber-800 border-amber-200' },
+  dang_xu_ly: { label: 'Đã tiếp thu', color: '#0284c7', bg: 'bg-sky-50 text-sky-800 border-sky-200' },
+  da_xu_ly: { label: 'Đã xử lý', color: '#059669', bg: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
+  tu_choi: { label: 'Từ chối', color: '#dc2626', bg: 'bg-red-50 text-red-800 border-red-200' }
+};
+
+export const LINE_EDIT_KIND_LABEL: Record<LineEditKind, string> = {
+  cat_bo: 'Cắt bỏ đoạn thừa',
+  tach: 'Tách thành 2 đoạn',
+  noi_dai: 'Nối dài tuyến',
+  gop: 'Gộp 2 tuyến',
+  nan_chinh: 'Nắn chỉnh tuyến'
+};
 
 export interface SelectedPlaceFeature {
   id: number;
@@ -167,6 +245,11 @@ export const ROLE_META: Record<UserRole, { label: string; shortLabel: string; ca
     shortLabel: 'Xử lý địa danh',
     canEdit: false
   },
+  quan_ly: {
+    label: 'Cán bộ quản lý (Phê duyệt dữ liệu)',
+    shortLabel: 'Quản lý',
+    canEdit: false
+  },
   kiem_lam: {
     label: 'Kiểm lâm / Cán bộ lâm nghiệp',
     shortLabel: 'Kiểm lâm',
@@ -186,11 +269,12 @@ export const ROLE_META: Record<UserRole, { label: string; shortLabel: string; ca
 
 export const PLACE_LAYER_META: Record<PlaceGroup, PlaceLayerMeta> = {
   hanh_chinh: {
-    label: 'Hành chính',
+    label: 'Trụ sở hành chính',
     color: '#a855f7',
     textColor: '#f3e8ff',
     haloColor: '#1e1b4b',
     geomKind: 'point',
+    minZoom: 8.5,
     labelMinZoom: 10.5
   },
   dan_cu: {
@@ -199,7 +283,8 @@ export const PLACE_LAYER_META: Record<PlaceGroup, PlaceLayerMeta> = {
     textColor: '#fde047',
     haloColor: '#111827',
     geomKind: 'point',
-    labelMinZoom: 12
+    minZoom: 8.5,
+    labelMinZoom: 11
   },
   sv_diem: {
     label: 'Sơn văn',
@@ -207,7 +292,8 @@ export const PLACE_LAYER_META: Record<PlaceGroup, PlaceLayerMeta> = {
     textColor: '#e7c29f',
     haloColor: '#1c1917',
     geomKind: 'point',
-    labelMinZoom: 11.5
+    minZoom: 8.5,
+    labelMinZoom: 11
   },
   tv_diem: {
     label: 'Thủy văn (Điểm)',
@@ -215,6 +301,7 @@ export const PLACE_LAYER_META: Record<PlaceGroup, PlaceLayerMeta> = {
     textColor: '#38bdf8',
     haloColor: '#0c1a2a',
     geomKind: 'point',
+    minZoom: 8.5,
     labelMinZoom: 11
   },
   kx_diem: {
@@ -223,7 +310,8 @@ export const PLACE_LAYER_META: Record<PlaceGroup, PlaceLayerMeta> = {
     textColor: '#f8fafc',
     haloColor: '#0f172a',
     geomKind: 'point',
-    labelMinZoom: 12
+    minZoom: 8.5,
+    labelMinZoom: 11
   },
   kx_tuyen: {
     label: 'KT - XH / GT (Tuyến)',
@@ -232,6 +320,7 @@ export const PLACE_LAYER_META: Record<PlaceGroup, PlaceLayerMeta> = {
     haloColor: '#1e293b',
     casingColor: '#334155',
     geomKind: 'line',
+    minZoom: 8.5,
     labelMinZoom: 11
   },
   tv_tuyen: {
@@ -240,6 +329,7 @@ export const PLACE_LAYER_META: Record<PlaceGroup, PlaceLayerMeta> = {
     textColor: '#38bdf8',
     haloColor: '#0c1a2a',
     geomKind: 'line',
+    minZoom: 8.5,
     labelMinZoom: 11
   }
 };

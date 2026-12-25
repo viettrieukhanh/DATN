@@ -1,5 +1,6 @@
 import React, { Suspense, useEffect } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { apiUrl } from './services/api';
 import { useAppStore } from './store/useAppStore';
 import { TopNavbar } from './components/layout/TopNavbar';
 import { MainMap } from './components/map/MainMap';
@@ -18,6 +19,10 @@ const App: React.FC = () => {
   const moduleMode = useAppStore((state) => state.moduleMode);
   const isSidebarCollapsed = useAppStore((state) => state.isSidebarCollapsed);
   const toggleSidebar = useAppStore((state) => state.toggleSidebar);
+  const authToken = useAppStore((state) => state.authToken);
+  const logout = useAppStore((state) => state.logout);
+  const sessionNotice = useAppStore((state) => state.sessionNotice);
+  const setSessionNotice = useAppStore((state) => state.setSessionNotice);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -26,8 +31,117 @@ const App: React.FC = () => {
     return () => clearTimeout(timer);
   }, [isSidebarCollapsed]);
 
+  useEffect(() => {
+    if (!authToken) return;
+    let stopped = false;
+    let controller = new AbortController();
+    let reconnectTimer: number | null = null;
+
+    const handleEnded = (message?: string) => {
+      if (stopped) return;
+      stopped = true;
+      logout(false);
+      setSessionNotice(
+        message || 'Cảnh báo: Tài khoản của bạn vừa được đăng nhập từ thiết bị khác. Phiên làm việc tại đây đã kết thúc.'
+      );
+    };
+
+    const connectStream = async () => {
+      if (stopped) return;
+      controller = new AbortController();
+      try {
+        const res = await fetch(apiUrl('/api/auth/session-events'), {
+          headers: { Authorization: `Bearer ${authToken}` },
+          signal: controller.signal
+        });
+        if (res.status === 401) {
+          const payload = (await res.json().catch(() => ({}))) as { error?: string };
+          handleEnded(payload.error);
+          return;
+        }
+        if (!res.ok || !res.body) throw new Error('stream_unavailable');
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (!stopped) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split(/\r?\n\r?\n/);
+          buffer = frames.pop() || '';
+          for (const frame of frames) {
+            if (!frame.includes('event: session_ended')) continue;
+            const dataLine = frame.split(/\r?\n/).find((l) => l.startsWith('data:'));
+            if (dataLine) {
+              try {
+                const parsed = JSON.parse(dataLine.slice(5).trim()) as { message?: string };
+                handleEnded(parsed.message);
+                return;
+              } catch {
+                handleEnded();
+                return;
+              }
+            }
+            handleEnded();
+            return;
+          }
+        }
+      } catch {
+        // Kết nối tạm thời bị ngắt (F5/mạng) -> thử nối lại
+      }
+      if (!stopped) {
+        reconnectTimer = window.setTimeout(connectStream, 5000);
+      }
+    };
+
+    const verifyActiveSession = async () => {
+      if (stopped || document.hidden) return;
+      try {
+        const res = await fetch(apiUrl('/api/auth/me'), {
+          headers: { Authorization: `Bearer ${authToken}` }
+        });
+        if (!stopped && res.status === 401) {
+          const payload = (await res.json().catch(() => ({}))) as { error?: string };
+          handleEnded(payload.error);
+        }
+      } catch {
+        // Bỏ qua lỗi mạng tạm thời
+      }
+    };
+
+    connectStream();
+    document.addEventListener('visibilitychange', verifyActiveSession);
+    return () => {
+      stopped = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      controller.abort();
+      document.removeEventListener('visibilitychange', verifyActiveSession);
+    };
+  }, [authToken, logout, setSessionNotice]);
+
   return (
     <div className="w-screen h-screen flex flex-col overflow-hidden bg-background relative">
+      {sessionNotice && (
+        <div
+          role="alert"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,520px)] bg-amber-50 border-2 border-amber-400 text-amber-950 rounded-2xl shadow-2xl p-3.5 flex items-start gap-3 text-xs"
+        >
+          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <div className="flex-1 space-y-1">
+            <p className="font-bold text-[13px] text-amber-950">Phiên đăng nhập đã kết thúc</p>
+            <p className="leading-relaxed text-amber-900">{sessionNotice}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSessionNotice(null)}
+            className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold shrink-0 inline-flex items-center gap-1"
+          >
+            <X className="w-3.5 h-3.5" />
+            Đã hiểu
+          </button>
+        </div>
+      )}
       <TopNavbar />
 
       <div className="flex-1 flex flex-col md:flex-row w-full min-h-0 relative">

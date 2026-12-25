@@ -4,11 +4,15 @@ import type {
   AuthUser,
   BaseMapKind,
   CommuneSummary,
+  CoordinateJumpTarget,
   ForestChangeFilter,
   ForestCompareMode,
+  MeasureMode,
   ModuleMode,
   PlaceGroup,
+  ProposalHistoryRecord,
   ProposalMode,
+  ProposalRecord,
   ProvinceSummary,
   RasterOverlayLayer,
   SearchPlaceTarget,
@@ -19,9 +23,38 @@ import type {
 
 const TOKEN_STORAGE_KEY = 'webgis_auth_token';
 
+function isPersistentSessionRole(role: UserRole): boolean {
+  return role === 'quan_tri' || role === 'quan_ly';
+}
+
 function readStoredToken(): string | null {
   if (typeof window === 'undefined') return null;
-  return window.localStorage.getItem(TOKEN_STORAGE_KEY);
+  try {
+    return window.sessionStorage.getItem(TOKEN_STORAGE_KEY) || window.localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredToken(token: string, role: UserRole) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (isPersistentSessionRole(role)) {
+      window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+      window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    }
+  } catch { /* ignore */ }
+}
+
+function clearStoredToken() {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch { /* ignore */ }
 }
 
 interface AppState {
@@ -44,9 +77,18 @@ interface AppState {
   showSlopeLayer: boolean;
   isPointInspectMode: boolean;
   isPlaceEditMode: boolean;
+  measureMode: MeasureMode;
+  coordJumpTarget: CoordinateJumpTarget | null;
   forestYearFrom: number;
   forestYearTo: number;
   activePlaceGroups: PlaceGroup[];
+  showMyProposals: boolean;
+  proposals: ProposalRecord[];
+  proposalHistory: ProposalHistoryRecord[];
+  isLoadingProposals: boolean;
+  selectedProposal: ProposalRecord | null;
+  placeTableLayer: PlaceGroup | null;
+  mapZoom: number;
   proposalMode: ProposalMode;
   selectedPlaceFeature: SelectedPlaceFeature | null;
   focusPlaceTarget: SearchPlaceTarget | null;
@@ -57,10 +99,12 @@ interface AppState {
   dataStatus: SystemDataStatus | null;
   isLoadingCommunes: boolean;
   communesError: string | null;
+  sessionNotice: string | null;
 
   initAuth: () => Promise<void>;
   setAuthSession: (token: string, user: AuthUser) => void;
-  logout: () => void;
+  setSessionNotice: (notice: string | null) => void;
+  logout: (notifyServer?: boolean) => void;
   fetchCommunes: () => Promise<void>;
   fetchDataStatus: () => Promise<void>;
   setModuleMode: (mode: ModuleMode) => void;
@@ -80,15 +124,23 @@ interface AppState {
   setShowSlopeLayer: (visible: boolean) => void;
   setIsPointInspectMode: (enabled: boolean) => void;
   setIsPlaceEditMode: (enabled: boolean) => void;
+  setMeasureMode: (mode: MeasureMode) => void;
+  setCoordJumpTarget: (target: CoordinateJumpTarget | null) => void;
   setForestYearRange: (from: number, to: number) => void;
   togglePlaceGroup: (group: PlaceGroup) => void;
+  setActivePlaceGroups: (groups: PlaceGroup[]) => void;
+  setShowMyProposals: (visible: boolean) => void;
+  fetchProposals: () => Promise<void>;
+  setSelectedProposal: (proposal: ProposalRecord | null) => void;
+  setPlaceTableLayer: (layer: PlaceGroup | null) => void;
+  setMapZoom: (zoom: number) => void;
   setProposalMode: (mode: ProposalMode) => void;
   setSelectedPlaceFeature: (feature: SelectedPlaceFeature | null) => void;
   setFocusPlaceTarget: (target: SearchPlaceTarget | null) => void;
   setSelectedCommuneId: (maXa: string | null) => void;
 }
 
-const DEFAULT_PLACE_GROUPS: PlaceGroup[] = [];
+const DEFAULT_PLACE_GROUPS: PlaceGroup[] = ['hanh_chinh'];
 const ALL_PLACE_GROUPS: PlaceGroup[] = [
   'hanh_chinh',
   'dan_cu',
@@ -105,7 +157,7 @@ const BASE_CLEAN_PRESET = {
   showContours: false,
   activeRasterLayer: 'none' as RasterOverlayLayer,
   showSlopeLayer: false,
-  showCommuneBorders: false
+  showCommuneBorders: true
 };
 
 function getModuleLayerPreset(moduleMode: ModuleMode) {
@@ -160,9 +212,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeForestYear: 2025,
   isPointInspectMode: false,
   isPlaceEditMode: false,
+  measureMode: 'none',
+  coordJumpTarget: null,
   forestYearFrom: 2017,
   forestYearTo: 2025,
   activePlaceGroups: DEFAULT_PLACE_GROUPS,
+  showMyProposals: false,
+  proposals: [],
+  proposalHistory: [],
+  isLoadingProposals: false,
+  selectedProposal: null,
+  placeTableLayer: null,
+  mapZoom: 8.5,
   proposalMode: 'none',
   selectedPlaceFeature: null,
   focusPlaceTarget: null,
@@ -173,6 +234,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   dataStatus: null,
   isLoadingCommunes: false,
   communesError: null,
+  sessionNotice: null,
 
   initAuth: async () => {
     const token = get().authToken || readStoredToken();
@@ -182,15 +244,42 @@ export const useAppStore = create<AppState>((set, get) => ({
         headers: { Authorization: `Bearer ${token}` }
       });
       if (!response.ok) {
-        window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-        set({ authToken: null, authUser: null, userRole: 'giao_vien', isPlaceEditMode: false, proposalMode: 'none', selectedPlaceFeature: null });
+        const errPayload = (await response.json().catch(() => ({}))) as { code?: string; error?: string };
+        const notice = errPayload.code === 'SESSION_REPLACED'
+          || errPayload.code === 'SESSION_REVOKED'
+          || errPayload.code === 'SESSION_EXPIRED'
+          || errPayload.code === 'ACCOUNT_LOCKED'
+          ? (errPayload.error || 'Phiên đăng nhập đã kết thúc.')
+          : null;
+        clearStoredToken();
+        set({
+          authToken: null,
+          authUser: null,
+          userRole: 'giao_vien',
+          ...(notice ? { sessionNotice: notice } : {}),
+          isPlaceEditMode: false,
+          showMyProposals: false,
+          proposals: [],
+          proposalHistory: [],
+          selectedProposal: null,
+          placeTableLayer: null,
+          proposalMode: 'none',
+          selectedPlaceFeature: null
+        });
         return;
       }
       const payload = (await response.json()) as { authenticated?: boolean; user?: AuthUser };
       if (payload.authenticated && payload.user) {
+        saveStoredToken(token, payload.user.vai_tro);
         const nextMode = payload.user.vai_tro === 'kiem_lam' ? 'forest' : 'places';
-        const layerPreset = payload.user.vai_tro === 'dia_chinh'
-          ? { moduleMode: 'places' as ModuleMode, ...getModuleLayerPreset('places'), activePlaceGroups: ALL_PLACE_GROUPS }
+        const layerPreset = payload.user.vai_tro === 'dia_chinh' || payload.user.vai_tro === 'bien_tap' || payload.user.vai_tro === 'quan_ly'
+          ? {
+              moduleMode: 'places' as ModuleMode,
+              ...getModuleLayerPreset('places'),
+              baseMapKind: 'satellite' as BaseMapKind,
+              activePlaceGroups: ALL_PLACE_GROUPS,
+              ...(payload.user.vai_tro !== 'dia_chinh' ? { showMyProposals: true } : {})
+            }
           : payload.user.vai_tro === 'kiem_lam'
             ? { moduleMode: nextMode as ModuleMode, ...getModuleLayerPreset(nextMode) }
             : {};
@@ -202,34 +291,66 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setAuthSession: (token, user) => {
-    if (typeof window !== 'undefined') window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    saveStoredToken(token, user.vai_tro);
     const nextMode = user.vai_tro === 'kiem_lam' ? 'forest' : 'places';
-    const layerPreset = user.vai_tro === 'dia_chinh'
-      ? { moduleMode: 'places' as ModuleMode, ...getModuleLayerPreset('places'), activePlaceGroups: ALL_PLACE_GROUPS }
+    const layerPreset = user.vai_tro === 'dia_chinh' || user.vai_tro === 'bien_tap' || user.vai_tro === 'quan_ly'
+      ? {
+          moduleMode: 'places' as ModuleMode,
+          ...getModuleLayerPreset('places'),
+          baseMapKind: 'satellite' as BaseMapKind,
+          activePlaceGroups: ALL_PLACE_GROUPS
+        }
       : user.vai_tro === 'kiem_lam'
-        ? { moduleMode: nextMode as ModuleMode, ...getModuleLayerPreset(nextMode), activePlaceGroups: [] as PlaceGroup[] }
-        : { ...BASE_CLEAN_PRESET, activePlaceGroups: [] as PlaceGroup[] };
+        ? {
+            moduleMode: nextMode as ModuleMode,
+            ...getModuleLayerPreset(nextMode),
+            baseMapKind: 'street' as BaseMapKind,
+            activePlaceGroups: [] as PlaceGroup[]
+          }
+        : { ...BASE_CLEAN_PRESET, baseMapKind: 'street' as BaseMapKind, activePlaceGroups: DEFAULT_PLACE_GROUPS };
     set({
       authToken: token,
       authUser: user,
       userRole: user.vai_tro,
+      sessionNotice: null,
       ...layerPreset,
       isPlaceEditMode: false,
+      showMyProposals: user.vai_tro === 'bien_tap' || user.vai_tro === 'quan_ly',
+      proposals: [],
+      proposalHistory: [],
+      selectedProposal: null,
+      placeTableLayer: null,
       proposalMode: 'none',
       selectedPlaceFeature: null
     });
   },
 
-  logout: () => {
-    if (typeof window !== 'undefined') window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+  setSessionNotice: (sessionNotice) => set({ sessionNotice }),
+
+  logout: (notifyServer = true) => {
+    const token = get().authToken;
+    if (notifyServer && token) {
+      fetch(apiUrl('/api/auth/logout'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        keepalive: true
+      }).catch(() => {});
+    }
+    clearStoredToken();
     set({
       authToken: null,
       authUser: null,
       userRole: 'giao_vien',
       moduleMode: 'places',
       ...BASE_CLEAN_PRESET,
-      activePlaceGroups: [],
+      baseMapKind: 'street',
+      activePlaceGroups: DEFAULT_PLACE_GROUPS,
       isPlaceEditMode: false,
+      showMyProposals: false,
+      proposals: [],
+      proposalHistory: [],
+      selectedProposal: null,
+      placeTableLayer: null,
       proposalMode: 'none',
       selectedPlaceFeature: null
     });
@@ -239,7 +360,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().isLoadingCommunes) return;
     set({ isLoadingCommunes: true, communesError: null });
     try {
-      const response = await fetch(apiUrl('/api/communes'));
+      const token = get().authToken || readStoredToken();
+      const response = await fetch(
+        apiUrl('/api/communes'),
+        token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
+      );
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
       }
@@ -259,7 +384,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   fetchDataStatus: async () => {
     try {
-      const response = await fetch(apiUrl('/api/system/data-status'));
+      const token = get().authToken || readStoredToken();
+      const response = await fetch(
+        apiUrl('/api/system/data-status'),
+        token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
+      );
       if (!response.ok) return;
       const payload = (await response.json()) as SystemDataStatus;
       set({ dataStatus: payload });
@@ -273,6 +402,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       moduleMode,
       ...getModuleLayerPreset(moduleMode),
       isPlaceEditMode: moduleMode === 'places' ? state.isPlaceEditMode : false,
+      placeTableLayer: moduleMode === 'places' ? state.placeTableLayer : null,
       proposalMode: moduleMode === 'places' ? state.proposalMode : 'none',
       selectedPlaceFeature: moduleMode === 'places' ? state.selectedPlaceFeature : null
     })),
@@ -309,6 +439,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       isPointInspectMode,
       isPlaceEditMode: isPointInspectMode ? false : state.isPlaceEditMode,
+      measureMode: isPointInspectMode ? 'none' : state.measureMode,
       proposalMode: isPointInspectMode ? 'none' : state.proposalMode,
       selectedPlaceFeature: isPointInspectMode ? null : state.selectedPlaceFeature
     })),
@@ -316,9 +447,24 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({
       isPlaceEditMode,
       isPointInspectMode: isPlaceEditMode ? false : state.isPointInspectMode,
+      measureMode: isPlaceEditMode ? 'none' : state.measureMode,
       proposalMode: isPlaceEditMode ? state.proposalMode : 'none',
       selectedPlaceFeature: isPlaceEditMode ? state.selectedPlaceFeature : null
     })),
+  setMeasureMode: (measureMode) =>
+    set(() => {
+      if (measureMode === 'none') {
+        return { measureMode: 'none' };
+      }
+      return {
+        measureMode,
+        isPointInspectMode: false,
+        isPlaceEditMode: false,
+        proposalMode: 'none',
+        selectedPlaceFeature: null
+      };
+    }),
+  setCoordJumpTarget: (coordJumpTarget) => set({ coordJumpTarget }),
   setShowSlopeLayer: (showSlopeLayer) =>
     set((state) => ({
       showSlopeLayer,
@@ -348,6 +494,46 @@ export const useAppStore = create<AppState>((set, get) => ({
           : [...state.activePlaceGroups, group]
       };
     }),
+
+  setActivePlaceGroups: (activePlaceGroups) => set({ activePlaceGroups }),
+  setShowMyProposals: (showMyProposals) =>
+    set((state) => ({
+      showMyProposals,
+      selectedProposal: showMyProposals ? state.selectedProposal : null
+    })),
+  setSelectedProposal: (selectedProposal) => set({ selectedProposal }),
+  fetchProposals: async () => {
+    const { authToken, userRole } = get();
+    if (!authToken || (userRole !== 'dia_chinh' && userRole !== 'bien_tap' && userRole !== 'quan_ly' && userRole !== 'quan_tri')) {
+      set({ proposals: [], proposalHistory: [], isLoadingProposals: false });
+      return;
+    }
+    set({ isLoadingProposals: true });
+    try {
+      const headers = { Authorization: `Bearer ${authToken}` };
+      const [ptsRes, linesRes, histRes] = await Promise.all([
+        fetch(apiUrl('/api/proposals/points'), { headers }),
+        fetch(apiUrl('/api/proposals/lines'), { headers }),
+        fetch(apiUrl('/api/proposals/history'), { headers })
+      ]);
+      const ptsJson = ptsRes.ok ? ((await ptsRes.json()) as { data?: Omit<ProposalRecord, 'kind'>[] }) : { data: [] };
+      const linesJson = linesRes.ok ? ((await linesRes.json()) as { data?: Omit<ProposalRecord, 'kind'>[] }) : { data: [] };
+      const histJson = histRes.ok ? ((await histRes.json()) as { data?: ProposalHistoryRecord[] }) : { data: [] };
+      const merged: ProposalRecord[] = [
+        ...(ptsJson.data || []).map((r) => ({ ...r, kind: 'points' as const })),
+        ...(linesJson.data || []).map((r) => ({ ...r, kind: 'lines' as const }))
+      ].sort((a, b) => new Date(b.ngay_tao).getTime() - new Date(a.ngay_tao).getTime());
+      set({
+        proposals: merged,
+        proposalHistory: Array.isArray(histJson.data) ? histJson.data : [],
+        isLoadingProposals: false
+      });
+    } catch {
+      set({ isLoadingProposals: false });
+    }
+  },
+  setPlaceTableLayer: (placeTableLayer) => set({ placeTableLayer }),
+  setMapZoom: (mapZoom) => set({ mapZoom }),
 
   setProposalMode: (proposalMode) =>
     set({

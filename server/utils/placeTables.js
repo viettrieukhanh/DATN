@@ -8,7 +8,7 @@ const ALL_PLACE_TABLE_SET = new Set(ALL_PLACE_TABLES);
 
 const PLACE_LABELS = Object.freeze({
   dan_cu: 'Dân cư',
-  hanh_chinh: 'Hành chính',
+  hanh_chinh: 'Trụ sở hành chính',
   kx_diem: 'KT - XH (Điểm)',
   sv_diem: 'Sơn văn',
   tv_diem: 'Thủy văn (Điểm)',
@@ -35,8 +35,36 @@ function isPlaceTable(table) {
   return ALL_PLACE_TABLE_SET.has(normalizeTableName(table));
 }
 
+const VI_DIACRITIC_GROUPS = Object.freeze([
+  ['a', 'àáạảãâầấậẩẫăằắặẳẵ'],
+  ['e', 'èéẹẻẽêềếệểễ'],
+  ['i', 'ìíịỉĩ'],
+  ['o', 'òóọỏõôồốộổỗơờớợởỡ'],
+  ['u', 'ùúụủũưừứựửữ'],
+  ['y', 'ỳýỵỷỹ'],
+  ['d', 'đ']
+]);
+
+const VI_FROM_CHARS = VI_DIACRITIC_GROUPS.map(([, chars]) => chars).join('');
+const VI_TO_CHARS = VI_DIACRITIC_GROUPS.map(([base, chars]) => base.repeat(chars.length)).join('');
+
+function normalizeViText(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .trim();
+}
+
+function buildUnaccentSqlExpr(expr) {
+  return `translate(LOWER(COALESCE(${expr}, '')), '${VI_FROM_CHARS}', '${VI_TO_CHARS}')`;
+}
+
 function buildValidNameCondition(alias = 't') {
-  return `${alias}.tendiadanh IS NOT NULL AND TRIM(${alias}.tendiadanh) <> '' AND LOWER(TRIM(${alias}.tendiadanh)) <> 'null'`;
+  const norm = buildUnaccentSqlExpr(`TRIM(${alias}.tendiadanh)`);
+  return `${alias}.tendiadanh IS NOT NULL AND ${norm} NOT IN ('', 'null', '<null>', 'none', 'undefined', 'khong ton tai', 'khong con ton tai') AND ${norm} NOT LIKE '%khong ton tai%'`;
 }
 
 function buildNameExpr(alias = 't') {
@@ -50,7 +78,11 @@ module.exports = {
   PLACE_LABELS,
   PROPOSAL_STATUSES,
   PROPOSAL_ACTIONS,
+  VI_FROM_CHARS,
+  VI_TO_CHARS,
   normalizeTableName,
+  normalizeViText,
+  buildUnaccentSqlExpr,
   isPointTable,
   isLineTable,
   isPlaceTable,

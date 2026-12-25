@@ -1,4 +1,5 @@
 const express = require('express');
+const { requireAuthRole } = require('../middlewares/auth');
 const { tableExists } = require('../utils/dbHelpers');
 
 const MODULE_TABLES = [
@@ -20,7 +21,7 @@ const MODULE_TABLES = [
   'lo_cap_nhat_geojson'
 ];
 
-function createSystemRouter({ pool }) {
+function createSystemRouter({ pool, monitor }) {
   const router = express.Router();
 
   // Trả về trạng thái sẵn sàng của từng bảng dữ liệu trong schema_v3
@@ -39,6 +40,37 @@ function createSystemRouter({ pool }) {
       return res.json({
         database: process.env.DB_NAME || 'DATN_TN',
         tables: Object.fromEntries(checks)
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  // Giám sát tình trạng server, kết nối DB và người dùng truy cập gần đây (chỉ Quản trị viên)
+  router.get('/api/admin/server-status', requireAuthRole(['quan_tri']), async (req, res, next) => {
+    try {
+      let dbStats = { connected: false, total_connections: 0, active_queries: 0 };
+      try {
+        const dbRes = await pool.query(`
+          SELECT
+            COUNT(*)::int AS total_connections,
+            COUNT(*) FILTER (WHERE state = 'active')::int AS active_queries
+          FROM pg_stat_activity
+          WHERE datname = current_database()
+        `);
+        dbStats = {
+          connected: true,
+          database: process.env.DB_NAME || 'DATN_TN',
+          total_connections: Number(dbRes.rows[0]?.total_connections || 0),
+          active_queries: Number(dbRes.rows[0]?.active_queries || 0)
+        };
+      } catch {
+        dbStats.connected = false;
+      }
+
+      return res.json({
+        ...(monitor ? monitor.getSnapshot() : {}),
+        database: dbStats
       });
     } catch (error) {
       return next(error);

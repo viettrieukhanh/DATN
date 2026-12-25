@@ -36,7 +36,8 @@ function createVectorTilesRouter({ pool, tileLimiter }) {
   const router = express.Router();
 
   // 1. Tile ranh giới xã: gồm 3 source-layer ('communes', 'commune_borders', 'commune_labels')
-  router.get('/tiles/communes/:z/:x/:y.pbf', tileLimiter, async (req, res, next) => {
+  // Chỉ trừ quota tileLimiter khi cache MISS (phải truy vấn PostGIS).
+  router.get('/tiles/communes/:z/:x/:y.pbf', async (req, res, next) => {
     try {
       const z = Number(req.params.z);
       const x = Number(req.params.x);
@@ -109,6 +110,8 @@ function createVectorTilesRouter({ pool, tileLimiter }) {
              || COALESCE((SELECT mvt FROM label_mvt), ''::bytea) AS tile
       `;
 
+      if (tileLimiter && !tileLimiter.enforce(req, res)) return undefined;
+
       const { rows } = await pool.query(sql, [z, x, y]);
       const buf = rows[0]?.tile && rows[0].tile.length > 0 ? rows[0].tile : null;
       setCachedTile(key, buf);
@@ -122,7 +125,7 @@ function createVectorTilesRouter({ pool, tileLimiter }) {
   });
 
   // 2. Tile 7 lớp địa danh (source-layer: 'places', chỉ trả id, source_table, ten từ tendiadanh)
-  router.get('/tiles/places/:table/:z/:x/:y.pbf', tileLimiter, async (req, res, next) => {
+  router.get('/tiles/places/:table/:z/:x/:y.pbf', async (req, res, next) => {
     try {
       const table = normalizeTableName(req.params.table);
       if (!isPlaceTable(table)) return res.status(400).json({ error: 'Tên bảng địa danh không hợp lệ.' });
@@ -148,7 +151,7 @@ function createVectorTilesRouter({ pool, tileLimiter }) {
       if (!(await tableExists(pool, table))) return res.status(204).end();
 
       const isLine = table === 'kx_tuyen' || table === 'tv_tuyen';
-      const tol = isLine ? (z <= 10 ? 30 : z <= 12 ? 12 : z <= 14 ? 4 : 0) : 0;
+      const tol = isLine ? (z <= 10 ? 15 : z <= 12 ? 5 : 0) : 0;
       const gExpr = isLine
         ? tol > 0
           ? `ST_Simplify(ST_Transform(ST_ClipByBox2D(t.geom, ST_Expand(bounds.geom4326, 0.004)), 3857), ${tol})`
@@ -186,6 +189,8 @@ function createVectorTilesRouter({ pool, tileLimiter }) {
         FROM mvtgeom
         WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
       `;
+
+      if (tileLimiter && !tileLimiter.enforce(req, res)) return undefined;
 
       const { rows } = await pool.query(sql, params);
       const buf = rows[0]?.tile && rows[0].tile.length > 0 ? rows[0].tile : null;

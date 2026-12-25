@@ -30,6 +30,41 @@ export default defineConfig({
         target: 'http://localhost:3001',
         changeOrigin: true
       },
+      '/xu-ly': {
+        target: 'http://localhost:3001',
+        changeOrigin: true
+      },
+      '/phe-duyet': {
+        target: 'http://localhost:3001',
+        changeOrigin: true
+      },
+      '/tiles': {
+        target: 'http://localhost:3001',
+        changeOrigin: true
+      }
+    }
+  },
+  preview: {
+    host: true,
+    port: 5173,
+    allowedHosts: true,
+    proxy: {
+      '/api': {
+        target: 'http://localhost:3001',
+        changeOrigin: true
+      },
+      '/admin': {
+        target: 'http://localhost:3001',
+        changeOrigin: true
+      },
+      '/xu-ly': {
+        target: 'http://localhost:3001',
+        changeOrigin: true
+      },
+      '/phe-duyet': {
+        target: 'http://localhost:3001',
+        changeOrigin: true
+      },
       '/tiles': {
         target: 'http://localhost:3001',
         changeOrigin: true

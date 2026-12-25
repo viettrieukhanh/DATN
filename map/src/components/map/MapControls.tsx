@@ -1,5 +1,5 @@
 import React from 'react';
-import { Mountain, Maximize2, Layers, Crosshair, Edit3 } from 'lucide-react';
+import { Mountain, Maximize2, Layers, Crosshair, Edit3, Ruler } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { ROLE_META } from '../../types/domain';
 
@@ -9,7 +9,7 @@ interface MapControlsProps {
 
 /**
  * Bộ điều khiển nổi trên bản đồ: thu phóng toàn tỉnh, chuyển góc nhìn phẳng/nổi, ranh giới xã,
- * tra cứu điểm địa hình và nút bật/tắt chế độ Chỉnh sửa địa danh (chỉ hiện với vai trò có quyền).
+ * tra cứu thông tin (địa hình, địa danh điểm/tuyến) và nút bật/tắt chế độ Chỉnh sửa địa danh (chỉ hiện với vai trò có quyền).
  */
 export const MapControls: React.FC<MapControlsProps> = ({ onFitBounds }) => {
   const isTerrain3D = useAppStore((state) => state.isTerrain3D);
@@ -20,6 +20,8 @@ export const MapControls: React.FC<MapControlsProps> = ({ onFitBounds }) => {
   const setIsPointInspectMode = useAppStore((state) => state.setIsPointInspectMode);
   const isPlaceEditMode = useAppStore((state) => state.isPlaceEditMode);
   const setIsPlaceEditMode = useAppStore((state) => state.setIsPlaceEditMode);
+  const measureMode = useAppStore((state) => state.measureMode);
+  const setMeasureMode = useAppStore((state) => state.setMeasureMode);
   const moduleMode = useAppStore((state) => state.moduleMode);
   const userRole = useAppStore((state) => state.userRole);
   const canEditPlaces = moduleMode === 'places' && ROLE_META[userRole].canEdit;
@@ -39,19 +41,37 @@ export const MapControls: React.FC<MapControlsProps> = ({ onFitBounds }) => {
         Thu phóng toàn tỉnh
       </button>
 
-      <button
-        type="button"
-        aria-pressed={isTerrain3D}
-        onClick={() => setIsTerrain3D(!isTerrain3D)}
-        className={`backdrop-blur-sm border px-3 py-2 rounded-lg text-xs font-medium shadow-sm transition-colors flex items-center gap-2 ${
-          isTerrain3D
-            ? 'bg-[#0f766e] text-white border-[#0f766e]'
-            : 'bg-white/95 text-[#0f241f] border-[#d8e4e0] hover:bg-[#edf4f2]'
-        }`}
+      <div
+        role="group"
+        aria-label="Chế độ hiển thị 2D hoặc 3D"
+        className="bg-white/95 backdrop-blur-sm border border-[#d8e4e0] p-0.5 rounded-lg shadow-sm grid grid-cols-2 gap-0.5"
       >
-        <Mountain className="w-3.5 h-3.5" />
-        {isTerrain3D ? 'Nền địa hình (3D)' : 'Bản đồ phẳng (2D)'}
-      </button>
+        <button
+          type="button"
+          aria-pressed={!isTerrain3D}
+          onClick={() => setIsTerrain3D(false)}
+          className={`px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+            !isTerrain3D
+              ? 'bg-[#0f766e] text-white shadow-xs'
+              : 'text-[#475e58] hover:text-[#0f241f] hover:bg-[#edf4f2]'
+          }`}
+        >
+          2D
+        </button>
+        <button
+          type="button"
+          aria-pressed={isTerrain3D}
+          onClick={() => setIsTerrain3D(true)}
+          className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center justify-center gap-1 transition-colors ${
+            isTerrain3D
+              ? 'bg-[#0f766e] text-white shadow-xs'
+              : 'text-[#475e58] hover:text-[#0f241f] hover:bg-[#edf4f2]'
+          }`}
+        >
+          <Mountain className="w-3.5 h-3.5" />
+          3D
+        </button>
+      </div>
 
       <button
         type="button"
@@ -78,7 +98,21 @@ export const MapControls: React.FC<MapControlsProps> = ({ onFitBounds }) => {
         }`}
       >
         <Crosshair className="w-3.5 h-3.5" />
-        Tra cứu điểm
+        Tra cứu
+      </button>
+
+      <button
+        type="button"
+        aria-pressed={measureMode !== 'none'}
+        onClick={() => setMeasureMode(measureMode === 'none' ? 'distance' : 'none')}
+        className={`backdrop-blur-sm border px-3 py-2 rounded-lg text-xs font-medium shadow-sm transition-colors flex items-center gap-2 ${
+          measureMode !== 'none'
+            ? 'bg-[#0f766e] text-white border-[#0f766e]'
+            : 'bg-white/95 text-[#0f241f] border-[#d8e4e0] hover:bg-[#edf4f2]'
+        }`}
+      >
+        <Ruler className="w-3.5 h-3.5" />
+        Đo đạc
       </button>
 
       {canEditPlaces && (

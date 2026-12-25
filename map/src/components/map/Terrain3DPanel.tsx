@@ -60,12 +60,11 @@ const LEGENDS: Record<'elevation_bands' | 'slope', { title: string; items: { col
  * Bảng điều khiển nổi cho chế độ địa hình 3D (Terrain-RGB) và 4 nhóm lớp phủ raster.
  */
 export const Terrain3DPanel: React.FC = () => {
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const [playingForest, setPlayingForest] = useState(false);
   const [zoneSummaryMap, setZoneSummaryMap] = useState<Record<string, ForestZonePairSummary> | null>(null);
 
   const isTerrain3D = useAppStore((s) => s.isTerrain3D);
-  const setIsTerrain3D = useAppStore((s) => s.setIsTerrain3D);
   const terrainExaggeration = useAppStore((s) => s.terrainExaggeration);
   const setTerrainExaggeration = useAppStore((s) => s.setTerrainExaggeration);
   const showHillshade = useAppStore((s) => s.showHillshade);
@@ -106,7 +105,11 @@ export const Terrain3DPanel: React.FC = () => {
   useEffect(() => {
     if (activeRasterLayer !== 'forest' || zoneSummaryMap !== null) return;
     const controller = new AbortController();
-    fetch(apiUrl('/api/forest/zones/summary'), { signal: controller.signal })
+    const token = useAppStore.getState().authToken;
+    fetch(apiUrl('/api/forest/zones/summary'), {
+      signal: controller.signal,
+      ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {})
+    })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data && typeof data === 'object') {
@@ -169,24 +172,28 @@ export const Terrain3DPanel: React.FC = () => {
 
   return (
     <div
-      className="absolute bottom-8 right-3 sm:right-4 z-20 w-[290px] sm:w-[310px] bg-white/95 backdrop-blur-sm border border-[#d8e4e0] rounded-xl shadow-lg text-xs text-[#0f241f] overflow-hidden"
+      className={`bg-white/95 backdrop-blur-sm border border-[#d8e4e0] rounded-xl shadow-lg text-xs text-[#0f241f] overflow-hidden transition-[width] duration-150 ${
+        expanded ? 'w-[300px] sm:w-[320px]' : 'w-auto'
+      }`}
       onMouseEnter={(e) => e.stopPropagation()}
       onMouseMove={(e) => e.stopPropagation()}
     >
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="w-full px-3 py-2.5 flex items-center justify-between bg-[#edf4f2]/80 border-b border-[#d8e4e0] font-semibold text-[#0f241f] hover:bg-[#edf4f2]"
+        className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 bg-[#edf4f2]/90 text-[13px] font-semibold text-[#0f241f] hover:bg-[#edf4f2] ${
+          expanded ? 'border-b border-[#d8e4e0]' : ''
+        }`}
       >
-        <span className="flex items-center gap-2">
-          <Mountain className="w-4 h-4 text-[#0f766e]" />
-          Mô hình 3D &amp; Lớp phủ Raster
+        <span className="flex items-center gap-2 whitespace-nowrap">
+          <Layers className="w-4 h-4 text-[#0f766e]" />
+          Lớp bản đồ
         </span>
-        {expanded ? <ChevronDown className="w-4 h-4 text-[#475e58]" /> : <ChevronUp className="w-4 h-4 text-[#475e58]" />}
+        {expanded ? <ChevronUp className="w-4 h-4 text-[#475e58]" /> : <ChevronDown className="w-4 h-4 text-[#475e58]" />}
       </button>
 
       {expanded && (
-        <div className="p-3 space-y-3 max-h-[65vh] overflow-y-auto">
+        <div className="p-3 space-y-3 max-h-[55vh] overflow-y-auto">
           {/* Nền bản đồ & Hillshade */}
           <div className="flex items-center justify-between gap-2">
             <div className="flex bg-[#edf4f2] p-0.5 rounded-lg border border-[#d8e4e0]">
@@ -254,39 +261,23 @@ export const Terrain3DPanel: React.FC = () => {
             </span>
           </button>
 
-          {/* Điều khiển khối 3D DEM */}
-          <div className="rounded-lg bg-[#f4f8f7] border border-[#d8e4e0] p-2.5 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-medium">Địa hình nổi 3D (DEM 15 m)</span>
-              <button
-                type="button"
-                onClick={() => setIsTerrain3D(!isTerrain3D)}
-                className={`px-2 py-0.5 rounded font-semibold ${
-                  isTerrain3D ? 'bg-[#0f766e] text-white' : 'bg-[#d8e4e0] text-[#475e58]'
-                }`}
-              >
-                {isTerrain3D ? 'Bật' : 'Tắt'}
-              </button>
+          {isTerrain3D && (
+            <div className="rounded-lg bg-[#f4f8f7] border border-[#d8e4e0] p-2.5 space-y-1.5">
+              <div className="flex justify-between text-[11px] text-[#475e58]">
+                <span className="font-medium text-[#0f241f]">Độ phóng đại cao độ</span>
+                <span className="font-semibold text-[#0f766e] tabular-nums">{terrainExaggeration.toFixed(1)}×</span>
+              </div>
+              <input
+                type="range"
+                min={1.0}
+                max={3.0}
+                step={0.1}
+                value={terrainExaggeration}
+                onChange={(e) => setTerrainExaggeration(Number(e.target.value))}
+                className="w-full accent-[#0f766e]"
+              />
             </div>
-
-            {isTerrain3D && (
-              <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-[#475e58]">
-                  <span>Độ phóng đại cao độ</span>
-                  <span className="font-semibold text-[#0f766e]">{terrainExaggeration.toFixed(1)}×</span>
-                </div>
-                <input
-                  type="range"
-                  min={1.0}
-                  max={3.0}
-                  step={0.1}
-                  value={terrainExaggeration}
-                  onChange={(e) => setTerrainExaggeration(Number(e.target.value))}
-                  className="w-full accent-[#0f766e]"
-                />
-              </label>
-            )}
-          </div>
+          )}
 
           {/* Chọn lớp phủ Raster */}
           <div className="space-y-1.5">

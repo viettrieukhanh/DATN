@@ -1,11 +1,13 @@
 const express = require('express');
-const { requireAuthRole, requireRole } = require('../middlewares/auth');
+const { requireAuthRole } = require('../middlewares/auth');
 const { tableExists, buildPendingDataResponse } = require('../utils/dbHelpers');
 const {
   POINT_TABLES,
   LINE_TABLES,
   ALL_PLACE_TABLES,
   normalizeTableName,
+  normalizeViText,
+  buildUnaccentSqlExpr,
   buildValidNameCondition,
   buildNameExpr
 } = require('../utils/placeTables');
@@ -35,7 +37,7 @@ function createPlacesRouter({ pool, searchLimiter }) {
   }
 
   // Khóa xuất GeoJSON toàn lớp (bản đồ công khai dùng Vector Tiles /tiles/places/:table/*)
-  router.get('/api/places/layer/:table.geojson', requireAuthRole(['bien_tap', 'quan_tri']), async (req, res, next) => {
+  router.get('/api/places/layer/:table.geojson', requireAuthRole(['bien_tap', 'quan_ly', 'quan_tri']), async (req, res, next) => {
     try {
       const table = String(req.params.table || '').trim().toLowerCase();
       if (!TABLE_SET.has(table)) {
@@ -95,7 +97,7 @@ function createPlacesRouter({ pool, searchLimiter }) {
   });
 
   // Khóa chi tiết thuộc tính địa danh khi chưa đăng nhập
-  router.get('/api/places/feature/:table/:id', requireAuthRole(['dia_chinh', 'bien_tap', 'kiem_lam', 'quan_tri', 'giao_vien']), async (req, res, next) => {
+  router.get('/api/places/feature/:table/:id', requireAuthRole(['dia_chinh', 'bien_tap', 'quan_ly', 'kiem_lam', 'quan_tri', 'giao_vien']), async (req, res, next) => {
     try {
       const table = normalizeTableName(req.params.table);
       const id = Number(req.params.id);
@@ -112,7 +114,7 @@ function createPlacesRouter({ pool, searchLimiter }) {
         `
           SELECT t.id, '${table}'::text AS source_table, t.maxa AS ma_xa, x.ten_xa,
                  to_jsonb(t) - 'geom' AS properties,
-                 ST_AsGeoJSON(t.geom, 6)::jsonb AS geometry
+                 ST_AsGeoJSON(t.geom, 8)::jsonb AS geometry
           FROM "${table}" t
           LEFT JOIN xa x ON x.ma_xa = t.maxa
           WHERE t.id = $1
@@ -150,8 +152,11 @@ function createPlacesRouter({ pool, searchLimiter }) {
         conditions.push(`u.ma_xa = $${params.length}`);
       }
       if (qStr) {
-        params.push(`%${qStr}%`);
-        conditions.push(`u.ten_dia_danh ILIKE $${params.length}`);
+        const normalizedQ = normalizeViText(qStr);
+        if (normalizedQ) {
+          params.push(`%${normalizedQ}%`);
+          conditions.push(`${buildUnaccentSqlExpr('u.ten_dia_danh')} LIKE $${params.length}`);
+        }
       }
 
       const maxLimit = isAuthed ? 2000 : 12;
@@ -165,7 +170,7 @@ function createPlacesRouter({ pool, searchLimiter }) {
                    ${buildNameExpr('t')} AS ten_dia_danh,
                    t.danhtuchung AS danh_tu_chung,
                    t.madoituong AS ma_doi_tuong,
-                   ST_AsGeoJSON(t.geom, 6)::jsonb AS geometry
+                   ST_AsGeoJSON(t.geom, 8)::jsonb AS geometry
             FROM "${t}" t
             WHERE t.geom IS NOT NULL AND ${buildValidNameCondition('t')}
           `
@@ -219,8 +224,11 @@ function createPlacesRouter({ pool, searchLimiter }) {
         conditions.push(`u.ma_xa = $${params.length}`);
       }
       if (qStr) {
-        params.push(`%${qStr}%`);
-        conditions.push(`u.ten_tuyen ILIKE $${params.length}`);
+        const normalizedQ = normalizeViText(qStr);
+        if (normalizedQ) {
+          params.push(`%${normalizedQ}%`);
+          conditions.push(`${buildUnaccentSqlExpr('u.ten_tuyen')} LIKE $${params.length}`);
+        }
       }
 
       const maxLimit = isAuthed ? 1000 : 12;
@@ -265,8 +273,91 @@ function createPlacesRouter({ pool, searchLimiter }) {
     }
   });
 
+  // Danh sách cuộn tải dần cho bảng trượt từng lớp (không trả kèm geometry để nhẹ & chống tải hàng loạt)
+  router.get('/api/places/list/:table', requireAuthRole(['dia_chinh', 'bien_tap', 'quan_ly', 'kiem_lam', 'quan_tri', 'giao_vien']), async (req, res, next) => {
+    try {
+      const table = normalizeTableName(req.params.table);
+      if (!TABLE_SET.has(table)) {
+        return res.status(400).json({ error: 'Tên bảng địa danh không hợp lệ.' });
+      }
+      if (!(await tableExists(pool, table))) {
+        return res.json(buildPendingDataResponse(table, `Chưa nạp bảng ${table}.`));
+      }
+
+      const isLine = LINE_TABLES.includes(table);
+      const qStr = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+      const maXa = typeof req.query.ma_xa === 'string' ? req.query.ma_xa.trim() : '';
+      const limit = Math.min(Math.max(parseInt(String(req.query.limit || '100'), 10) || 100, 1), 100);
+      const offset = Math.max(parseInt(String(req.query.offset || '0'), 10) || 0, 0);
+
+      const params = [];
+      const conditions = ['t.geom IS NOT NULL', buildValidNameCondition('t')];
+
+      if (maXa) {
+        params.push(maXa);
+        conditions.push(
+          isLine
+            ? `(t.maxa = $${params.length} OR EXISTS (SELECT 1 FROM xa xf WHERE xf.ma_xa = $${params.length} AND ST_Intersects(t.geom, xf.geom)))`
+            : `t.maxa = $${params.length}`
+        );
+      }
+      if (qStr) {
+        const normalizedQ = normalizeViText(qStr);
+        if (normalizedQ) {
+          params.push(`%${normalizedQ}%`);
+          conditions.push(
+            `(${buildUnaccentSqlExpr('t.tendiadanh')} LIKE $${params.length}`
+            + ` OR ${buildUnaccentSqlExpr('x.ten_xa')} LIKE $${params.length}`
+            + ` OR ${buildUnaccentSqlExpr('t.danhtuchung')} LIKE $${params.length})`
+          );
+        }
+      }
+
+      const whereClause = `WHERE ${conditions.join(' AND ')}`;
+      const countRes = await pool.query(
+        `SELECT COUNT(*)::int AS total FROM "${table}" t LEFT JOIN xa x ON x.ma_xa = t.maxa ${whereClause}`,
+        params
+      );
+      const total = Number(countRes.rows[0]?.total || 0);
+
+      const extraCol = isLine ? 't.shape_length AS chieu_dai_m' : 'NULL::numeric AS chieu_dai_m';
+      const dataParams = [...params, limit, offset];
+      const dataRes = await pool.query(
+        `
+          SELECT
+            t.id,
+            '${table}'::text AS source_table,
+            ${buildNameExpr('t')} AS ten,
+            t.danhtuchung AS danh_tu_chung,
+            t.madoituong AS ma_doi_tuong,
+            t.maxa AS ma_xa,
+            x.ten_xa,
+            ${extraCol}
+          FROM "${table}" t
+          LEFT JOIN xa x ON x.ma_xa = t.maxa
+          ${whereClause}
+          ORDER BY ${buildNameExpr('t')} ASC, t.id ASC
+          LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}
+        `,
+        dataParams
+      );
+
+      return res.json({
+        ready: true,
+        table,
+        total,
+        limit,
+        offset,
+        has_more: offset + dataRes.rows.length < total,
+        data: dataRes.rows
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   // Giữ khung xác nhận cho bảng đề xuất/xác nhận sẽ bổ sung ở bước tiếp theo
-  router.post('/api/places/points/:id/verify', requireRole(['dia_chinh', 'quan_tri']), async (req, res, next) => {
+  router.post('/api/places/points/:id/verify', requireAuthRole(['dia_chinh', 'quan_tri']), async (req, res, next) => {
     try {
       if (!(await tableExists(pool, 'dia_danh_diem'))) {
         return res.status(503).json(buildPendingDataResponse('dia_danh_diem', 'Chưa tạo bảng lưu trạng thái xác nhận điểm.'));
@@ -277,7 +368,7 @@ function createPlacesRouter({ pool, searchLimiter }) {
     }
   });
 
-  router.post('/api/places/lines/:id/verify', requireRole(['dia_chinh', 'quan_tri']), async (req, res, next) => {
+  router.post('/api/places/lines/:id/verify', requireAuthRole(['dia_chinh', 'quan_tri']), async (req, res, next) => {
     try {
       if (!(await tableExists(pool, 'dia_danh_tuyen'))) {
         return res.status(503).json(buildPendingDataResponse('dia_danh_tuyen', 'Chưa tạo bảng lưu trạng thái xác nhận tuyến.'));

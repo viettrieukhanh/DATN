@@ -9,6 +9,7 @@ const {
   createRateLimiter
 } = require('./middlewares/security');
 const { createAttachAuthMiddleware } = require('./middlewares/auth');
+const { createServerMonitor } = require('./middlewares/monitor');
 const { createAuthRouter } = require('./routes/auth');
 const { createCommunesRouter } = require('./routes/communes');
 const { createPlacesRouter } = require('./routes/places');
@@ -32,26 +33,32 @@ app.use(createCorsMiddleware());
 // Mount import router trước express.json() 1MB để dùng riêng giới hạn 25MB cho upload GeoJSON
 const pool = createPool();
 const verifyKeyLimiter = createRateLimiter({
+  name: 'verify-key',
   windowMs: 5 * 60 * 1000,
   maxAttempts: 15,
   message: 'Nhập sai quá nhiều lần. Vui lòng thử lại sau ít phút.'
 });
 const adminWriteLimiter = createRateLimiter({
+  name: 'admin-write',
   windowMs: 60 * 1000,
   maxAttempts: 30,
   message: 'Quá nhiều yêu cầu ghi dữ liệu. Vui lòng thử lại sau ít giây.'
 });
 const tileLimiter = createRateLimiter({
+  name: 'tiles',
   windowMs: 60 * 1000,
-  maxAttempts: 400,
+  maxAttempts: 600,
   message: 'Quá nhiều yêu cầu tải tile bản đồ. Vui lòng thử lại sau ít giây.'
 });
 const searchLimiter = createRateLimiter({
+  name: 'search',
   windowMs: 60 * 1000,
   maxAttempts: 30,
   message: 'Quá nhiều yêu cầu tìm kiếm. Vui lòng thử lại sau ít giây.'
 });
 app.use(createAttachAuthMiddleware(pool));
+const serverMonitor = createServerMonitor();
+app.use(serverMonitor.middleware);
 app.use(createAdminImportRouter({
   pool,
   adminWriteLimiter: adminWriteLimiter.middleware
@@ -63,15 +70,19 @@ app.use(createAuthRouter({
   adminWriteLimiter: adminWriteLimiter.middleware
 }));
 
-// Phục vụ Admin Web tĩnh & Static Tiles (/tiles/*)
-app.use('/admin', express.static(path.join(__dirname, '../admin')));
-app.get('/admin', (req, res) => {
-  res.sendFile(path.join(__dirname, '../admin/index.html'));
-});
+// Phục vụ cổng nội bộ theo 3 đường dẫn (/admin, /xu-ly, /phe-duyet) & Static Tiles (/tiles/*)
+const portalStaticDir = path.join(__dirname, '../admin');
+const portalEntryFile = path.join(__dirname, '../admin/index.html');
+for (const portalPath of ['/admin', '/xu-ly', '/phe-duyet']) {
+  app.use(portalPath, express.static(portalStaticDir));
+  app.get(portalPath, (req, res) => {
+    res.sendFile(portalEntryFile);
+  });
+}
 app.use(createForestTilesRouter());
-app.use(createContoursRouter({ pool }));
-app.use(createVectorTilesRouter({ pool, tileLimiter: tileLimiter.middleware }));
-app.use('/tiles', express.static(path.join(__dirname, '../tiles')));
+app.use(createContoursRouter({ pool, tileLimiter }));
+app.use(createVectorTilesRouter({ pool, tileLimiter }));
+app.use('/tiles', express.static(path.join(__dirname, '../tiles'), { maxAge: '1h' }));
 
 app.get('/', (req, res) => {
   res.json({
@@ -140,7 +151,7 @@ app.use(createProposalsRouter({
   pool,
   adminWriteLimiter: adminWriteLimiter.middleware
 }));
-app.use(createSystemRouter({ pool }));
+app.use(createSystemRouter({ pool, monitor: serverMonitor }));
 
 // Centralized error handler: không làm rò rỉ stack trace / lỗi nội bộ ra client
 app.use((err, req, res, next) => {

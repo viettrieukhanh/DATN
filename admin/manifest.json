@@ -1,0 +1,18 @@
+{
+  "name": "WebGIS Thái Nguyên — Quản trị Server",
+  "short_name": "WebGIS Admin",
+  "description": "Giám sát máy chủ, người dùng truy cập và kiểm duyệt dữ liệu WebGIS Thái Nguyên.",
+  "start_url": "/admin/",
+  "scope": "/admin/",
+  "display": "standalone",
+  "background_color": "#f4f8f7",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='38' fill='%230f766e'/%3E%3Cpath d='M96 42L60 102h24l-16 32h56l-16-32h24L96 42z' fill='%23ffffff'/%3E%3Crect x='88' y='134' width='16' height='22' rx='4' fill='%23d8e4e0'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

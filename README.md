@@ -13,6 +13,7 @@ Khung dự án được tái cấu trúc theo [KE_HOACH_PHAT_TRIEN_HE_THONG.md](
 
 ## Chạy nhanh trên Windows
 
-- Khởi chạy hệ thống: `CHAY_DU_AN.bat` (Frontend: `http://localhost:5173`, Backend/Admin: `http://localhost:3001/admin`).
+- Khởi chạy Dev local: `CHAY_DU_AN.bat` (Frontend: `http://localhost:5173`, Backend/Admin: `http://localhost:3001/admin`, tự reload cả FE & BE).
 - Dừng hệ thống: `DUNG_DU_AN.bat`.
-- Đồng bộ & triển khai sang điện thoại: `DEPLOY_SANG_DIEN_THOAI.bat`, `DONG_BO_DB_SANG_DIEN_THOAI.bat`, `NGROK_DIEN_THOAI.bat`.
+- Chia sẻ internet (Production, Cloudflare cố định/tạm, Ngrok dự phòng): `CHIA_SE.bat`.
+- Quản lý máy chủ điện thoại RMX2032 (deploy code, đồng bộ DB, Ngrok & Cloudflare): `DIEN_THOAI.bat`.

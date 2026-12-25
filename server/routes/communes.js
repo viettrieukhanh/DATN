@@ -5,6 +5,36 @@ const { tableExists } = require('../utils/dbHelpers');
 
 function createCommunesRouter({ pool }) {
   const router = express.Router();
+  let provinceBoundaryCache = null;
+
+  // Đường bao ngoài toàn tỉnh Thái Nguyên (gộp chính xác từ 92 xã, không làm phẳng) để khớp khít ranh xã & mask mờ
+  router.get('/api/map/province-boundary.geojson', async (req, res, next) => {
+    try {
+      if (!provinceBoundaryCache) {
+        const result = await pool.query(`
+          SELECT jsonb_build_object(
+            'type', 'Feature',
+            'properties', jsonb_build_object('ma_tinh', '19', 'ten_tinh', 'Thái Nguyên'),
+            'geometry', ST_AsGeoJSON(
+              ST_UnaryUnion(ST_Collect(geom)),
+              6
+            )::jsonb
+          ) AS feature
+          FROM xa
+          WHERE geom IS NOT NULL
+        `);
+        const feature = result.rows[0]?.feature;
+        if (!feature || !feature.geometry) {
+          return res.status(404).json({ error: 'Chưa có dữ liệu ranh giới tỉnh.' });
+        }
+        provinceBoundaryCache = feature;
+      }
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      return res.json(provinceBoundaryCache);
+    } catch (error) {
+      return next(error);
+    }
+  });
 
   // Khóa endpoint GeoJSON ranh giới thô (bản đồ công khai dùng Vector Tiles /tiles/communes/*)
   router.get('/api/map/communes.geojson', requireAuthRole(['quan_tri']), async (req, res, next) => {

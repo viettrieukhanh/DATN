@@ -90,7 +90,7 @@ Kỳ vọng: Backend test `11/11` pass, Frontend lint `0 warnings, 0 errors`, bu
 ---
 
 ## 4. Lưu ý kỹ thuật quan trọng (tránh vấp)
-- **Không** chạy các script legacy `extract_terrain.py`, `update_terrain_db.js`, `CAP_NHAT_DIA_HINH.bat` (đã cũ, xem `AGENTS.md`).
+- **Không** chạy các script legacy `extract_terrain.py`, `update_terrain_db.js` (đã cũ, xem `AGENTS.md`). File `CAP_NHAT_DIA_HINH.bat` cũ đã được dọn sang `.backup/bat_20261223/`.
 - **Xung đột `PROJ_LIB` trên Windows:** không xóa biến `PROJ_LIB` hệ thống của PostgreSQL; nếu mở QGIS cần set tạm trong file `.bat`.
 - **Bảo mật & Vector Tiles:** bản đồ công khai dùng **MVT `.pbf`** (`/tiles/communes/*`, `/tiles/places/:table/*`, `/tiles/contours/*`); các endpoint `.geojson` thô và `/api/places/feature/:table/:id` đã khóa sau đăng nhập.
 - **MapLibre `v3.6.2`:** luôn giữ URL tuyệt đối (`absApiUrl`) cho các `<Source>` tile khi chạy qua LAN/Ngrok; không bọc `<Layer>` bằng Fragment `<>...</>` bên trong `<Source>`.

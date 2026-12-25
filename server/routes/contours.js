@@ -15,7 +15,7 @@ function getSimplifyTolerance(z) {
  * Phục vụ Vector Tiles động (.pbf) đường đồng mức từ bảng PostGIS duong_dong_muc bằng ST_AsMVT.
  * zoom < 12 chỉ trả đường đồng mức cái (is_major = true, bội số 200 m) để nhẹ và rõ.
  */
-function createContoursRouter({ pool }) {
+function createContoursRouter({ pool, tileLimiter }) {
   const router = express.Router();
   const tileCache = new Map();
   let tableReady = null;
@@ -111,6 +111,8 @@ function createContoursRouter({ pool }) {
         SELECT COALESCE((SELECT mvt FROM line_mvt), ''::bytea)
              || COALESCE((SELECT mvt FROM label_mvt), ''::bytea) AS tile
       `;
+
+      if (tileLimiter && !tileLimiter.enforce(req, res)) return undefined;
 
       const { rows } = await pool.query(sql, [z, x, y]);
       const tileBuf = rows[0]?.tile && rows[0].tile.length > 0 ? rows[0].tile : null;

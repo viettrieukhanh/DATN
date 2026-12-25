@@ -1,9 +1,28 @@
-import React from 'react';
-import { MapPin, CheckCircle2, Edit3, Building2, PlusCircle, Spline, X, Ruler, GitMerge } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  MapPin,
+  CheckCircle2,
+  Edit3,
+  Building2,
+  X,
+  Ruler,
+  GitMerge,
+  Eye,
+  EyeOff,
+  Table2,
+  ClipboardList
+} from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { CommuneSearch } from '../ui/CommuneSearch';
 import { StatCard } from '../ui/StatCard';
-import { PLACE_LAYER_META, ROLE_META, type PlaceGroup } from '../../types/domain';
+import {
+  LINE_EDIT_KIND_LABEL,
+  PLACE_LAYER_META,
+  PROPOSAL_STATUS_META,
+  ROLE_META,
+  type LineEditKind,
+  type PlaceGroup
+} from '../../types/domain';
 
 /**
  * Sidebar phân hệ Tra cứu, Xác nhận & Đề xuất hiệu chỉnh địa danh 1:25.000.
@@ -15,15 +34,36 @@ export const PlacesSidebar: React.FC = () => {
   const setSelectedCommuneId = useAppStore((state) => state.setSelectedCommuneId);
   const activePlaceGroups = useAppStore((state) => state.activePlaceGroups);
   const togglePlaceGroup = useAppStore((state) => state.togglePlaceGroup);
+  const setActivePlaceGroups = useAppStore((state) => state.setActivePlaceGroups);
+  const placeTableLayer = useAppStore((state) => state.placeTableLayer);
+  const setPlaceTableLayer = useAppStore((state) => state.setPlaceTableLayer);
+  const mapZoom = useAppStore((state) => state.mapZoom);
+  const authToken = useAppStore((state) => state.authToken);
   const userRole = useAppStore((state) => state.userRole);
+  const showMyProposals = useAppStore((state) => state.showMyProposals);
+  const setShowMyProposals = useAppStore((state) => state.setShowMyProposals);
+  const proposals = useAppStore((state) => state.proposals);
+  const proposalHistory = useAppStore((state) => state.proposalHistory);
+  const fetchProposals = useAppStore((state) => state.fetchProposals);
+  const selectedProposal = useAppStore((state) => state.selectedProposal);
+  const setSelectedProposal = useAppStore((state) => state.setSelectedProposal);
   const dataStatus = useAppStore((state) => state.dataStatus);
   const isPlaceEditMode = useAppStore((state) => state.isPlaceEditMode);
-  const proposalMode = useAppStore((state) => state.proposalMode);
-  const setProposalMode = useAppStore((state) => state.setProposalMode);
-  const setSelectedPlaceFeature = useAppStore((state) => state.setSelectedPlaceFeature);
+  const [proposalSubTab, setProposalSubTab] = useState<'active' | 'history'>('active');
+
+  const canSeeProposals = Boolean(
+    authToken && (userRole === 'dia_chinh' || userRole === 'bien_tap' || userRole === 'quan_ly' || userRole === 'quan_tri')
+  );
+
+  useEffect(() => {
+    if (canSeeProposals) {
+      fetchProposals();
+    }
+  }, [canSeeProposals, fetchProposals]);
 
   const selectedCommune = communes.find((c) => c.ma_xa === selectedCommuneId) || null;
   const placeKeys = Object.keys(PLACE_LAYER_META) as PlaceGroup[];
+  const allPlacesActive = activePlaceGroups.length === placeKeys.length;
   const readyTables = placeKeys.filter((k) => dataStatus?.tables?.[k]?.ready);
   const totalPlaceRows = placeKeys.reduce((sum, k) => sum + (dataStatus?.tables?.[k]?.count || 0), 0);
   const pointsReady = readyTables.length > 0;
@@ -32,11 +72,8 @@ export const PlacesSidebar: React.FC = () => {
   return (
     <aside className="w-full h-full bg-white border-b md:border-b-0 md:border-r border-[#d8e4e0] flex flex-col overflow-y-auto p-4 gap-4">
       <div>
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#0f766e] mb-1">
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#0f766e]">
           Tra cứu địa danh 1:25.000
-        </p>
-        <p className="text-xs text-[#475e58]">
-          Vai trò hiện tại: <strong className="text-[#0f241f]">{roleInfo.label}</strong>
         </p>
       </div>
 
@@ -112,45 +149,250 @@ export const PlacesSidebar: React.FC = () => {
       )}
 
       <div>
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-[#475e58] mb-2">
-          7 lớp địa danh (.gdb → PostGIS)
-        </h3>
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-[#475e58]">
+            7 lớp địa danh
+          </h3>
+          <button
+            type="button"
+            onClick={() => setActivePlaceGroups(allPlacesActive ? [] : placeKeys)}
+            className="text-[11px] font-medium text-[#0f766e] hover:underline"
+          >
+            {allPlacesActive ? 'Tắt tất cả' : 'Bật tất cả'}
+          </button>
+        </div>
         <div className="flex flex-col gap-1.5">
           {placeKeys.map((group) => {
             const active = activePlaceGroups.includes(group);
+            const tableOpen = placeTableLayer === group;
             const meta = PLACE_LAYER_META[group];
             const count = dataStatus?.tables?.[group]?.count;
+            const belowMinZoom = active && mapZoom < meta.minZoom;
             return (
-              <button
+              <div
                 key={group}
-                type="button"
-                aria-pressed={active}
-                onClick={() => togglePlaceGroup(group)}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors flex items-center justify-between gap-2 ${
+                className={`rounded-lg border transition-colors flex items-stretch overflow-hidden ${
                   active
-                    ? 'bg-[#edf4f2] text-[#0f241f] border-[#0f766e]/60'
-                    : 'bg-white text-[#475e58] border-[#d8e4e0] hover:bg-[#f4f8f7]'
+                    ? 'bg-[#edf4f2] border-[#0f766e]/70 shadow-xs'
+                    : 'bg-white border-[#d8e4e0] hover:bg-[#f4f8f7]'
                 }`}
               >
-                <span className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => togglePlaceGroup(group)}
+                  className="flex-1 min-w-0 px-2.5 py-2 text-left flex items-center justify-between gap-2"
+                >
+                  <span className="flex items-start gap-2 min-w-0">
+                    <span className="mt-0.5 shrink-0 text-[#0f766e]">
+                      {active ? (
+                        <Eye className="w-3.5 h-3.5" />
+                      ) : (
+                        <EyeOff className="w-3.5 h-3.5 text-[#94ada5]" />
+                      )}
+                    </span>
+                    <span className="min-w-0 flex flex-col">
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={
+                            meta.geomKind === 'line'
+                              ? 'w-3 h-1.5 rounded-full shrink-0 border border-[#0f241f]/30'
+                              : 'w-2.5 h-2.5 rounded-full shrink-0 border border-[#0f241f]/35'
+                          }
+                          style={{ backgroundColor: meta.color, opacity: active ? 1 : 0.4 }}
+                        />
+                        <span
+                          className={`text-xs truncate ${
+                            active ? 'font-semibold text-[#0f241f]' : 'font-medium text-[#475e58]'
+                          }`}
+                        >
+                          {meta.label}
+                        </span>
+                      </span>
+                      {belowMinZoom && (
+                        <span className="text-[10px] leading-tight mt-0.5 truncate text-amber-700 font-medium">
+                          {`Phóng to từ Z ${meta.minZoom.toFixed(1)} để xem`}
+                        </span>
+                      )}
+                    </span>
+                  </span>
                   <span
-                    className={
-                      meta.geomKind === 'line'
-                        ? 'w-3.5 h-1.5 rounded-full shrink-0 border border-[#0f241f]/30'
-                        : 'w-2.5 h-2.5 rounded-full shrink-0 border border-[#0f241f]/35'
-                    }
-                    style={{ backgroundColor: meta.color, opacity: active ? 1 : 0.5 }}
-                  />
-                  <span className="truncate">{meta.label}</span>
-                </span>
-                <span className="text-[11px] font-mono text-[#475e58] shrink-0">
-                  {typeof count === 'number' ? count.toLocaleString('vi-VN') : '—'}
-                </span>
-              </button>
+                    className={`text-[11px] font-mono tabular-nums shrink-0 ${
+                      active ? 'text-[#0f766e] font-semibold' : 'text-[#475e58]'
+                    }`}
+                  >
+                    {typeof count === 'number' ? count.toLocaleString('vi-VN') : '—'}
+                  </span>
+                </button>
+
+                {authToken && (
+                  <button
+                    type="button"
+                    aria-pressed={tableOpen}
+                    onClick={() => setPlaceTableLayer(tableOpen ? null : group)}
+                    title={`Xem danh sách ${meta.label}`}
+                    className={`px-2 border-l transition-colors flex items-center justify-center shrink-0 ${
+                      tableOpen
+                        ? 'bg-[#0f766e] text-white border-[#0f766e]'
+                        : active
+                          ? 'border-[#0f766e]/25 text-[#0f766e] hover:bg-[#0f766e]/10'
+                          : 'border-[#d8e4e0] text-[#475e58] hover:bg-[#edf4f2] hover:text-[#0f766e]'
+                    }`}
+                  >
+                    <Table2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             );
           })}
         </div>
       </div>
+
+      {canSeeProposals && (
+        <div className="space-y-1.5">
+          <button
+            type="button"
+            aria-pressed={showMyProposals}
+            onClick={() => {
+              const next = !showMyProposals;
+              setShowMyProposals(next);
+              if (next) fetchProposals();
+            }}
+            className={`w-full px-2.5 py-2 rounded-lg border transition-colors flex items-center justify-between gap-2 text-xs ${
+              showMyProposals
+                ? 'bg-amber-50 border-amber-400 text-amber-950 font-semibold shadow-xs'
+                : 'bg-white border-[#d8e4e0] text-[#475e58] hover:bg-[#f4f8f7] font-medium'
+            }`}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              {showMyProposals ? (
+                <Eye className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              ) : (
+                <EyeOff className="w-3.5 h-3.5 text-[#94ada5] shrink-0" />
+              )}
+              <ClipboardList className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span className="truncate">
+                {userRole === 'dia_chinh' ? 'Đề xuất của tôi' : 'Lớp đề xuất đã gửi'}
+              </span>
+            </span>
+            <span className="font-mono text-[11px] tabular-nums shrink-0 px-1.5 py-0.5 rounded bg-white border border-[#d8e4e0]">
+              {proposals.length}
+            </span>
+          </button>
+
+          {showMyProposals && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50/40 overflow-hidden">
+              <div className="grid grid-cols-2 border-b border-amber-200 bg-amber-100/50 text-[11px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setProposalSubTab('active')}
+                  className={`py-1.5 px-2 text-center transition-colors ${
+                    proposalSubTab === 'active' ? 'bg-white text-amber-950' : 'text-[#475e58] hover:text-[#0f241f]'
+                  }`}
+                >
+                  Đang mở ({proposals.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProposalSubTab('history')}
+                  className={`py-1.5 px-2 text-center border-l border-amber-200 transition-colors ${
+                    proposalSubTab === 'history' ? 'bg-white text-amber-950' : 'text-[#475e58] hover:text-[#0f241f]'
+                  }`}
+                >
+                  Lịch sử ({proposalHistory.length})
+                </button>
+              </div>
+              <div className="max-h-48 overflow-y-auto divide-y divide-amber-100">
+                {proposalSubTab === 'active' ? (
+                  proposals.length === 0 ? (
+                    <p className="px-2.5 py-2 text-[11px] text-[#475e58]">
+                      Chưa có yêu cầu đề xuất nào đang mở.
+                    </p>
+                  ) : (
+                    proposals.map((p) => {
+                      const st = PROPOSAL_STATUS_META[p.trang_thai];
+                      const editKind = typeof p.du_lieu_moi?.kieu_chinh_sua === 'string'
+                        ? (p.du_lieu_moi.kieu_chinh_sua as LineEditKind)
+                        : null;
+                      const actionText = editKind && editKind in LINE_EDIT_KIND_LABEL
+                        ? LINE_EDIT_KIND_LABEL[editKind]
+                        : p.loai_thao_tac === 'them'
+                          ? 'Thêm mới'
+                          : p.loai_thao_tac === 'xoa'
+                            ? 'Đề xuất xóa'
+                            : 'Chỉnh sửa';
+                      const active = selectedProposal?.id === p.id && selectedProposal?.kind === p.kind;
+                      return (
+                        <button
+                          key={`${p.kind}-${p.id}`}
+                          type="button"
+                          onClick={() => setSelectedProposal(p)}
+                          className={`w-full px-2.5 py-1.5 text-left transition-colors text-[11px] ${
+                            active ? 'bg-amber-100/90' : 'hover:bg-amber-100/50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="font-semibold text-[#0f241f] truncate">
+                              #{p.id} · {p.ten_hien_thi || '(Không tên)'}
+                            </span>
+                            <span className={`px-1.5 py-0.5 rounded border text-[9.5px] font-medium shrink-0 ${st.bg}`}>
+                              {st.label}
+                            </span>
+                          </div>
+                          <p className="text-[10.5px] text-[#475e58] truncate mt-0.5">
+                            {PLACE_LAYER_META[p.source_table]?.label || p.source_table} · {actionText}
+                            {userRole !== 'dia_chinh' && p.nguoi_gui ? ` · ${p.nguoi_gui}` : ''}
+                          </p>
+                          <p className="text-[10px] text-[#647d76] truncate tabular-nums">
+                            Gửi: {p.ngay_tao ? new Date(p.ngay_tao).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'}
+                            {p.nguoi_xu_ly ? ` · XL: ${p.nguoi_xu_ly} (${p.ngay_cap_nhat ? new Date(p.ngay_cap_nhat).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'})` : ''}
+                          </p>
+                        </button>
+                      );
+                    })
+                  )
+                ) : proposalHistory.length === 0 ? (
+                  <p className="px-2.5 py-2 text-[11px] text-[#475e58]">
+                    Chưa có lịch sử rà soát nào.
+                  </p>
+                ) : (
+                  proposalHistory.map((h) => {
+                    const actionText = h.loai_thao_tac === 'them' ? 'Thêm mới' : h.loai_thao_tac === 'xoa' ? 'Đề xuất xóa' : 'Chỉnh sửa';
+                    const isUpdated = h.ket_qua === 'da_cap_nhat';
+                    return (
+                      <div key={h.id} className="px-2.5 py-1.5 text-[11px] bg-white/60 space-y-0.5">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="font-semibold text-[#0f241f] truncate">
+                            #{h.proposal_id || h.id} · {h.ten_hien_thi || '(Không tên)'}
+                          </span>
+                          <span className={`px-1.5 py-0.5 rounded border text-[9.5px] font-medium shrink-0 ${
+                            isUpdated ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'
+                          }`}>
+                            {isUpdated ? `Đã xử lý${h.batch_id ? ` #${h.batch_id}` : ''}` : 'Bị từ chối'}
+                          </span>
+                        </div>
+                        <p className="text-[10.5px] text-[#475e58] truncate">
+                          {PLACE_LAYER_META[h.source_table]?.label || h.source_table} · {actionText}
+                        </p>
+                        {h.ly_do_tu_choi && (
+                          <p className="text-[10.5px] text-red-700 leading-snug">
+                            Lý do: {h.ly_do_tu_choi}
+                          </p>
+                        )}
+                        <p className="text-[10px] text-[#647d76] truncate tabular-nums">
+                          Gửi: {h.ngay_gui ? new Date(h.ngay_gui).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'}
+                          {' · '}
+                          Lưu: {h.ngay_luu_tru ? new Date(h.ngay_luu_tru).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'}
+                        </p>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="rounded-xl border border-dashed border-[#d8e4e0] bg-[#f4f8f7] p-3 space-y-1.5 text-xs text-[#475e58]">
         <div className="flex items-center gap-2 font-semibold text-[#0f241f]">
@@ -162,55 +404,20 @@ export const PlacesSidebar: React.FC = () => {
           <span>
             {pointsReady
               ? `${readyTables.length}/7 bảng sẵn sàng (${totalPlaceRows.toLocaleString('vi-VN')} đối tượng)`
-              : 'Đang chờ nạp dữ liệu .gdb 1:25.000'}
+              : 'Đang chờ nạp dữ liệu địa danh 1:25.000'}
           </span>
         </div>
         <p>
           {pointsReady
             ? roleInfo.canEdit
               ? isPlaceEditMode
-                ? 'Đang ở chế độ Chỉnh sửa địa danh: nhấn điểm/tuyến trên bản đồ để đề xuất sửa/xóa, hoặc chọn thêm mới bên dưới.'
-                : 'Bật nút "Chỉnh sửa địa danh" trên góc trái bản đồ để chọn điểm/tuyến hoặc gửi đề xuất thêm mới.'
+                ? 'Đang mở thanh công cụ Chỉnh sửa phía trên bản đồ.'
+                : 'Bật nút "Chỉnh sửa địa danh" trên góc trái bản đồ để mở thanh công cụ thêm/sửa/cắt/nối.'
               : 'Bật/tắt từng lớp ở trên để xem trên cả bản đồ 2D và 3D. Nhãn tên địa danh tự hiện khi phóng to.'
             : roleInfo.canEdit
               ? 'Cán bộ địa chính có thể đối chiếu, xác nhận đúng hoặc đề xuất chỉnh sửa sau khi nạp dữ liệu.'
               : 'Chế độ chỉ xem cho người dùng công khai / kiểm lâm.'}
         </p>
-
-        {pointsReady && roleInfo.canEdit && isPlaceEditMode && (
-          <div className="grid grid-cols-2 gap-2 pt-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedPlaceFeature(null);
-                setProposalMode(proposalMode === 'add_point' ? 'none' : 'add_point');
-              }}
-              className={`h-8 px-2 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
-                proposalMode === 'add_point'
-                  ? 'bg-[#0f766e] text-white border-[#0f766e]'
-                  : 'bg-white text-[#0f766e] border-[#0f766e]/40 hover:bg-[#edf4f2]'
-              }`}
-            >
-              <PlusCircle className="w-3.5 h-3.5 shrink-0" />
-              <span>Thêm điểm</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedPlaceFeature(null);
-                setProposalMode(proposalMode === 'add_line' ? 'none' : 'add_line');
-              }}
-              className={`h-8 px-2 rounded-lg border text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors ${
-                proposalMode === 'add_line'
-                  ? 'bg-[#0f766e] text-white border-[#0f766e]'
-                  : 'bg-white text-[#0f766e] border-[#0f766e]/40 hover:bg-[#edf4f2]'
-              }`}
-            >
-              <Spline className="w-3.5 h-3.5 shrink-0" />
-              <span>Thêm tuyến</span>
-            </button>
-          </div>
-        )}
       </div>
     </aside>
   );

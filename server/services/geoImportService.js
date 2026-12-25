@@ -4,52 +4,70 @@ const { isPlaceTable, isLineTable, normalizeTableName } = require('../utils/plac
 // VN-2000 dùng đúng bộ 7 tham số chuyển đổi sang WGS-84 khớp spatial_ref_sys và fill_gdb_communes.py.
 const VN2000_TOWGS84 = '-191.90441429,-39.30318279,-111.45032835,0.00928836,-0.01975479,0.00427372,0.252906278';
 
+const DEFAULT_VN2000_CRS = 'EPSG:3405';
+
 const SUPPORTED_CRS = Object.freeze([
   {
     code: 'EPSG:4326',
     label: 'WGS 84 (Kinh/Vĩ độ — chuẩn hệ thống)',
     srid: 4326,
     proj4: null,
-    isProjected: false
+    isProjected: false,
+    geojsonCrsName: 'urn:ogc:def:crs:EPSG::4326',
+    fileTag: 'WGS84_4326'
   },
   {
     code: 'EPSG:3405',
-    label: 'VN-2000 / UTM zone 48N (KT trục 105°00′, múi 6°)',
+    label: 'VN-2000 mặc định (UTM 48N, múi 6°, KT trục 105°00′)',
     srid: 3405,
     proj4: null,
-    isProjected: true
+    isProjected: true,
+    geojsonCrsName: 'urn:ogc:def:crs:EPSG::3405',
+    fileTag: 'VN2000_3405'
   },
   {
     code: 'VN2000_TM3_106_5',
     label: 'VN-2000 Thái Nguyên / múi 3° (KT trục 106°30′)',
     srid: null,
     proj4: `+proj=tmerc +lat_0=0 +lon_0=106.5 +k=0.9999 +x_0=500000 +y_0=0 +ellps=WGS84 +towgs84=${VN2000_TOWGS84} +units=m +no_defs`,
-    isProjected: true
+    isProjected: true,
+    geojsonCrsName: 'urn:ogc:def:crs:EPSG::9209',
+    fileTag: 'VN2000_TN_106_5'
   },
   {
     code: 'VN2000_TM3_105_0',
     label: 'VN-2000 / múi 3° (KT trục 105°00′)',
     srid: null,
     proj4: `+proj=tmerc +lat_0=0 +lon_0=105.0 +k=0.9999 +x_0=500000 +y_0=0 +ellps=WGS84 +towgs84=${VN2000_TOWGS84} +units=m +no_defs`,
-    isProjected: true
+    isProjected: true,
+    geojsonCrsName: 'VN2000_TM3_105_0',
+    fileTag: 'VN2000_TM3_105'
   },
   {
     code: 'EPSG:3406',
     label: 'VN-2000 / UTM zone 49N (KT trục 111°00′, múi 6°)',
     srid: 3406,
     proj4: null,
-    isProjected: true
+    isProjected: true,
+    geojsonCrsName: 'urn:ogc:def:crs:EPSG::3406',
+    fileTag: 'VN2000_3406'
   },
   {
     code: 'EPSG:3857',
     label: 'Web Mercator (Google / OSM, đơn vị mét)',
     srid: 3857,
     proj4: null,
-    isProjected: true
+    isProjected: true,
+    geojsonCrsName: 'urn:ogc:def:crs:EPSG::3857',
+    fileTag: 'EPSG3857'
   }
 ]);
 
 const CRS_BY_CODE = new Map(SUPPORTED_CRS.map((item) => [item.code, item]));
+
+function getCrsByCode(code) {
+  return CRS_BY_CODE.get(String(code || '').trim()) || null;
+}
 
 function parseDeclaredCrs(rawCrsName) {
   if (!rawCrsName || typeof rawCrsName !== 'string') return null;
@@ -157,6 +175,16 @@ function buildTransformSqlExpr(geomExpr, crsEntry) {
   return `ST_Transform(ST_SetSRID(${geomExpr}, ${Number(crsEntry.srid)}), 4326)`;
 }
 
+function buildTransformFrom4326SqlExpr(geomExpr, crsEntry) {
+  if (!crsEntry || crsEntry.code === 'EPSG:4326') {
+    return `ST_SetSRID(${geomExpr}, 4326)`;
+  }
+  if (crsEntry.proj4) {
+    return `ST_Transform(ST_SetSRID(${geomExpr}, 4326), '${crsEntry.proj4}'::text)`;
+  }
+  return `ST_Transform(ST_SetSRID(${geomExpr}, 4326), ${Number(crsEntry.srid)})`;
+}
+
 function pickGeometryCompatibility(targetTable, geomTypes) {
   const keys = Object.keys(geomTypes);
   if (keys.length === 0) return { compatible: false, expected: isLineTable(targetTable) ? 'LineString / MultiLineString' : 'Point', found: [] };
@@ -240,7 +268,15 @@ async function inspectImport(pool, rawTargetTable, geojson) {
           });
         }
       }
-      candidates.sort((a, b) => b.sample_inside - a.sample_inside);
+      candidates.sort((a, b) => {
+        if (b.sample_inside !== a.sample_inside) return b.sample_inside - a.sample_inside;
+        const aDeclared = a.code === crsInfo.declaredCrs ? 1 : 0;
+        const bDeclared = b.code === crsInfo.declaredCrs ? 1 : 0;
+        if (bDeclared !== aDeclared) return bDeclared - aDeclared;
+        const aDefault = a.code === DEFAULT_VN2000_CRS ? 1 : 0;
+        const bDefault = b.code === DEFAULT_VN2000_CRS ? 1 : 0;
+        return bDefault - aDefault;
+      });
     } else {
       // Kiểm tra độ khớp thực tế với 92 xã Thái Nguyên khi tọa độ ở dạng EPSG:4326
       const expr = 'ST_SetSRID(ST_GeomFromGeoJSON(g), 4326)';
@@ -287,6 +323,46 @@ async function inspectImport(pool, rawTargetTable, geojson) {
     can_apply: canApply,
     crs_candidates: candidates,
     crs_options: SUPPORTED_CRS.map((c) => ({ code: c.code, label: c.label, is_projected: c.isProjected }))
+  };
+}
+
+/**
+ * Kiểm tra và tự động chuyển đổi GeoJSON về EPSG:4326 nếu phát hiện hệ tọa độ phẳng/mét.
+ * Ưu tiên hệ khai báo trong file, sau đó ưu tiên DEFAULT_VN2000_CRS (EPSG:3405).
+ */
+async function autoNormalizeImport(pool, rawTargetTable, geojson, overrideSourceCrs = null) {
+  const initial = await inspectImport(pool, rawTargetTable, geojson);
+  const override = typeof overrideSourceCrs === 'string' && overrideSourceCrs.trim()
+    ? overrideSourceCrs.trim()
+    : null;
+
+  let sourceCode = null;
+  if (override && override !== 'EPSG:4326') {
+    sourceCode = override;
+  } else if (initial.isProjected && initial.validGeomCount > 0 && (initial.crs_candidates[0]?.match_pct || 0) >= 50) {
+    sourceCode = initial.crs_candidates[0].code;
+  }
+
+  if (!sourceCode) {
+    const baseCode = initial.declaredCrs || 'EPSG:4326';
+    return {
+      ...initial,
+      auto_reprojected: false,
+      source_crs: baseCode,
+      source_crs_label: getCrsByCode(baseCode)?.label || null,
+      original_crs_candidates: initial.crs_candidates
+    };
+  }
+
+  const reproj = await reprojectGeoJson(pool, geojson, sourceCode);
+  const finalInfo = await inspectImport(pool, rawTargetTable, reproj.geojson);
+  return {
+    ...finalInfo,
+    auto_reprojected: true,
+    source_crs: sourceCode,
+    source_crs_label: getCrsByCode(sourceCode)?.label || sourceCode,
+    original_crs_candidates: initial.crs_candidates,
+    normalized_geojson: reproj.geojson
   };
 }
 
@@ -500,9 +576,13 @@ async function applyGeoJsonImport(pool, rawTargetTable, geojson) {
 }
 
 module.exports = {
+  DEFAULT_VN2000_CRS,
   SUPPORTED_CRS,
+  getCrsByCode,
+  buildTransformFrom4326SqlExpr,
   detectGeoJsonCrs,
   inspectImport,
+  autoNormalizeImport,
   reprojectGeoJson,
   applyGeoJsonImport
 };

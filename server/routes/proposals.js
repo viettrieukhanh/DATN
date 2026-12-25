@@ -2,6 +2,11 @@ const express = require('express');
 const { requireAuthRole } = require('../middlewares/auth');
 const { tableExists, buildPendingDataResponse } = require('../utils/dbHelpers');
 const {
+  DEFAULT_VN2000_CRS,
+  getCrsByCode,
+  buildTransformFrom4326SqlExpr
+} = require('../services/geoImportService');
+const {
   POINT_TABLES,
   LINE_TABLES,
   PROPOSAL_STATUSES,
@@ -12,6 +17,7 @@ const {
 const POINT_TABLE_SET = new Set(POINT_TABLES);
 const LINE_TABLE_SET = new Set(LINE_TABLES);
 const STATUS_SET = new Set(PROPOSAL_STATUSES);
+const EDITOR_PATCH_STATUSES = new Set(['dang_xu_ly', 'tu_choi']);
 const ACTION_SET = new Set(PROPOSAL_ACTIONS);
 
 const EDITABLE_KEYS = [
@@ -24,7 +30,10 @@ const EDITABLE_KEYS = [
   'dientich',
   'diachi',
   'phienhieumanhbando',
-  'ghichu'
+  'ghichu',
+  'kieu_chinh_sua',
+  'tuyen_gop_id',
+  'ten_doan_2'
 ];
 
 function sanitizeAttributes(raw) {
@@ -120,6 +129,12 @@ function createProposalsRouter({ pool, adminWriteLimiter }) {
       if (maXa) {
         params.push(maXa);
         conditions.push(`p.ma_xa = $${params.length}`);
+      }
+      // Cán bộ địa chính chỉ xem đề xuất do chính mình gửi; bien_tap/quan_tri xem toàn bộ.
+      // shortcut: lọc theo ho_ten để không cần migration thêm cột user_id; nâng cấp khi có 2 cán bộ trùng tên.
+      if (req.userRole === 'dia_chinh') {
+        params.push(req.authUser?.ho_ten || '');
+        conditions.push(`p.nguoi_gui = $${params.length}`);
       }
 
       const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -275,6 +290,120 @@ function createProposalsRouter({ pool, adminWriteLimiter }) {
     }
   }
 
+  async function handleUpdate(cfg, req, res, next) {
+    try {
+      if (!(await tableExists(pool, cfg.proposalTable))) {
+        return res.status(503).json(buildPendingDataResponse(cfg.proposalTable, cfg.emptyMsg));
+      }
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ error: 'ID đề xuất không hợp lệ.' });
+      }
+
+      const existingRes = await pool.query(
+        `
+          SELECT id, source_table, object_id, loai_thao_tac, ma_xa, trang_thai,
+                 nguoi_gui, ghi_chu, du_lieu_cu, du_lieu_moi,
+                 ST_AsGeoJSON(geom_moi, 6) AS geom_moi_text
+          FROM ${cfg.proposalTable}
+          WHERE id = $1
+        `,
+        [id]
+      );
+      if (existingRes.rows.length === 0) {
+        return res.status(404).json({ error: 'Không tìm thấy yêu cầu đề xuất.' });
+      }
+      const existing = existingRes.rows[0];
+      if (existing.trang_thai !== 'cho_xu_ly') {
+        return res.status(409).json({
+          error: 'Chỉ có thể chỉnh sửa đề xuất đang ở trạng thái "Chờ xử lý".'
+        });
+      }
+      if (req.userRole !== 'quan_tri' && existing.nguoi_gui !== (req.authUser?.ho_ten || '')) {
+        return res.status(403).json({ error: 'Bạn chỉ có thể chỉnh sửa đề xuất do chính mình gửi.' });
+      }
+
+      const body = req.body || {};
+      const ghiChu =
+        body.ghi_chu !== undefined
+          ? (typeof body.ghi_chu === 'string' ? body.ghi_chu.trim().slice(0, 1000) || null : null)
+          : existing.ghi_chu;
+
+      if (existing.loai_thao_tac === 'xoa') {
+        if (!ghiChu) {
+          return res.status(400).json({ error: 'Vui lòng nhập lý do khi đề xuất xóa.' });
+        }
+        const updDel = await pool.query(
+          `
+            UPDATE ${cfg.proposalTable}
+            SET ghi_chu = $1, ngay_cap_nhat = NOW()
+            WHERE id = $2
+            RETURNING id, source_table, object_id, loai_thao_tac, ma_xa, ten_hien_thi, trang_thai, ghi_chu, ngay_cap_nhat
+          `,
+          [ghiChu, id]
+        );
+        return res.json({ success: true, data: updDel.rows[0] });
+      }
+
+      const newAttrs = body.du_lieu_moi !== undefined
+        ? sanitizeAttributes(body.du_lieu_moi)
+        : (existing.du_lieu_moi || {});
+
+      let newGeomJson = existing.geom_moi_text || null;
+      let geomChanged = false;
+      if (body.geom_moi !== undefined) {
+        if (body.geom_moi === null) {
+          newGeomJson = null;
+          geomChanged = true;
+        } else {
+          if (!validateGeom(body.geom_moi, cfg.kind)) {
+            return res.status(400).json({ error: 'Hình học mới (geom_moi) không hợp lệ hoặc ngoài chuẩn EPSG:4326.' });
+          }
+          newGeomJson = JSON.stringify(body.geom_moi);
+          geomChanged = true;
+        }
+      }
+      if (existing.loai_thao_tac === 'them' && !newGeomJson) {
+        return res.status(400).json({ error: 'Đề xuất thêm mới bắt buộc có tọa độ/hình học (geom_moi).' });
+      }
+
+      const displayName = deriveDisplayName(newAttrs, existing.du_lieu_cu);
+      if (existing.loai_thao_tac === 'them' && !displayName) {
+        return res.status(400).json({ error: 'Vui lòng nhập tên địa danh (tendiadanh).' });
+      }
+
+      let resolvedMaXa = existing.ma_xa || null;
+      if (geomChanged && newGeomJson) {
+        const xaSpatial = await pool.query(
+          `SELECT ma_xa FROM xa WHERE ST_Intersects(geom, ST_SetSRID(ST_GeomFromGeoJSON($1::text), 4326)) LIMIT 1`,
+          [newGeomJson]
+        );
+        if (xaSpatial.rows[0]?.ma_xa) {
+          resolvedMaXa = xaSpatial.rows[0].ma_xa;
+        }
+      }
+
+      const geomMoiExpr = `CASE WHEN $1::text IS NULL THEN NULL ELSE ${cfg.geomWrapSql('$1::text')} END`;
+      const updRes = await pool.query(
+        `
+          UPDATE ${cfg.proposalTable}
+          SET geom_moi = ${geomMoiExpr},
+              du_lieu_moi = $2::jsonb,
+              ten_hien_thi = $3,
+              ghi_chu = $4,
+              ma_xa = $5,
+              ngay_cap_nhat = NOW()
+          WHERE id = $6
+          RETURNING id, source_table, object_id, loai_thao_tac, ma_xa, ten_hien_thi, trang_thai, ghi_chu, ngay_cap_nhat
+        `,
+        [newGeomJson, JSON.stringify(newAttrs), displayName, ghiChu, resolvedMaXa, id]
+      );
+      return res.json({ success: true, data: updRes.rows[0] });
+    } catch (error) {
+      return next(error);
+    }
+  }
+
   async function handleUpdateStatus(cfg, req, res, next) {
     try {
       if (!(await tableExists(pool, cfg.proposalTable))) {
@@ -286,17 +415,93 @@ function createProposalsRouter({ pool, adminWriteLimiter }) {
       }
       const body = req.body || {};
       const nextStatus = typeof body.trang_thai === 'string' ? body.trang_thai.trim() : '';
-      if (!STATUS_SET.has(nextStatus)) {
-        return res.status(400).json({ error: `Trạng thái phải thuộc: ${PROPOSAL_STATUSES.join(', ')}.` });
+      if (nextStatus === 'da_xu_ly') {
+        return res.status(400).json({
+          error: "Trạng thái 'Đã xử lý' được hệ thống tự động cập nhật khi Cán bộ quản lý phê duyệt lô GeoJSON."
+        });
       }
-      if (req.userRole === 'bien_tap' && nextStatus !== 'dang_xu_ly') {
-        return res.status(403).json({ error: 'Bên xử lý địa danh chỉ được đánh dấu "Đang xử lý". Trạng thái hoàn tất/từ chối do Quản trị viên xác nhận.' });
+      if (!EDITOR_PATCH_STATUSES.has(nextStatus)) {
+        return res.status(400).json({
+          error: 'Biên tập chỉ được chuyển trạng thái sang: dang_xu_ly (Tiếp thu) hoặc tu_choi (Từ chối).'
+        });
       }
       const reason = typeof body.ly_do_tu_choi === 'string' ? body.ly_do_tu_choi.trim().slice(0, 1000) : null;
       if (nextStatus === 'tu_choi' && !reason) {
         return res.status(400).json({ error: 'Vui lòng nhập lý do khi từ chối yêu cầu.' });
       }
-      const handler = req.authUser?.ho_ten || 'Quản trị viên';
+      const handler = req.authUser?.ho_ten || 'Cán bộ biên tập';
+
+      if (nextStatus === 'tu_choi' && (await tableExists(pool, 'lich_su_de_xuat')) && typeof pool.connect === 'function') {
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          const selRes = await client.query(
+            `SELECT id, source_table, object_id, loai_thao_tac, ma_xa, ten_hien_thi,
+                    du_lieu_cu, du_lieu_moi, ghi_chu, nguoi_gui, ngay_tao
+             FROM ${cfg.proposalTable}
+             WHERE id = $1`,
+            [id]
+          );
+          const row = selRes.rows[0];
+          if (!row) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'Không tìm thấy yêu cầu đề xuất.' });
+          }
+
+          const insRes = await client.query(
+            `INSERT INTO lich_su_de_xuat (
+               proposal_id, loai_de_xuat, source_table, object_id, loai_thao_tac, ma_xa,
+               ten_hien_thi, du_lieu_cu, du_lieu_moi, ket_qua, batch_id, ghi_chu,
+               ly_do_tu_choi, nguoi_gui, nguoi_xu_ly, ngay_gui, ngay_xu_ly
+             ) VALUES (
+               $1, $2, $3, $4, $5, $6,
+               $7, $8::jsonb, $9::jsonb, 'tu_choi', NULL, $10,
+               $11, $12, $13, $14, NOW()
+             )
+             RETURNING id, ngay_luu_tru`,
+            [
+              row.id,
+              cfg.kind,
+              row.source_table,
+              row.object_id,
+              row.loai_thao_tac,
+              row.ma_xa,
+              row.ten_hien_thi,
+              row.du_lieu_cu ? JSON.stringify(row.du_lieu_cu) : null,
+              row.du_lieu_moi ? JSON.stringify(row.du_lieu_moi) : null,
+              row.ghi_chu,
+              reason,
+              row.nguoi_gui,
+              handler,
+              row.ngay_tao
+            ]
+          );
+          await client.query(`DELETE FROM ${cfg.proposalTable} WHERE id = $1`, [id]);
+          await client.query('COMMIT');
+
+          const archivedRow = insRes.rows[0] || {};
+          return res.json({
+            success: true,
+            archived: true,
+            data: {
+              id: row.id,
+              source_table: row.source_table,
+              object_id: row.object_id,
+              loai_thao_tac: row.loai_thao_tac,
+              trang_thai: 'tu_choi',
+              ly_do_tu_choi: reason,
+              nguoi_xu_ly: handler,
+              ngay_cap_nhat: archivedRow.ngay_luu_tru || new Date().toISOString(),
+              history_id: archivedRow.id || null
+            }
+          });
+        } catch (err) {
+          await client.query('ROLLBACK');
+          throw err;
+        } finally {
+          client.release();
+        }
+      }
 
       const result = await pool.query(
         `
@@ -330,13 +535,16 @@ function createProposalsRouter({ pool, adminWriteLimiter }) {
       }
 
       const role = req.userRole;
-      const whereClause = role === 'quan_tri'
-        ? 'WHERE id = $1'
-        : `WHERE id = $1 AND trang_thai = 'cho_xu_ly'`;
+      const deleteParams = [id];
+      let whereClause = 'WHERE id = $1';
+      if (role !== 'quan_tri') {
+        deleteParams.push(req.authUser?.ho_ten || '');
+        whereClause = `WHERE id = $1 AND trang_thai = 'cho_xu_ly' AND nguoi_gui = $2`;
+      }
 
       const result = await pool.query(
         `DELETE FROM ${cfg.proposalTable} ${whereClause} RETURNING id`,
-        [id]
+        deleteParams
       );
       if (result.rows.length === 0) {
         return res.status(404).json({ error: 'Không tìm thấy yêu cầu hoặc yêu cầu đã được tiếp nhận xử lý.' });
@@ -350,25 +558,85 @@ function createProposalsRouter({ pool, adminWriteLimiter }) {
   const ptsCfg = getKindConfig('points');
   const linesCfg = getKindConfig('lines');
 
-  router.get('/api/proposals/points', requireAuthRole(['dia_chinh', 'bien_tap', 'quan_tri']), (req, res, next) => handleList(ptsCfg, req, res, next));
-  router.get('/api/proposals/lines', requireAuthRole(['dia_chinh', 'bien_tap', 'quan_tri']), (req, res, next) => handleList(linesCfg, req, res, next));
+  router.get('/api/proposals/points', requireAuthRole(['dia_chinh', 'bien_tap', 'quan_ly', 'quan_tri']), (req, res, next) => handleList(ptsCfg, req, res, next));
+  router.get('/api/proposals/lines', requireAuthRole(['dia_chinh', 'bien_tap', 'quan_ly', 'quan_tri']), (req, res, next) => handleList(linesCfg, req, res, next));
 
   router.post('/api/proposals/points', adminWriteLimiter, requireAuthRole(['dia_chinh', 'quan_tri']), (req, res, next) => handleCreate(ptsCfg, req, res, next));
   router.post('/api/proposals/lines', adminWriteLimiter, requireAuthRole(['dia_chinh', 'quan_tri']), (req, res, next) => handleCreate(linesCfg, req, res, next));
 
-  router.patch('/api/proposals/points/:id', adminWriteLimiter, requireAuthRole(['bien_tap', 'quan_tri']), (req, res, next) => handleUpdateStatus(ptsCfg, req, res, next));
-  router.patch('/api/proposals/lines/:id', adminWriteLimiter, requireAuthRole(['bien_tap', 'quan_tri']), (req, res, next) => handleUpdateStatus(linesCfg, req, res, next));
+  router.put('/api/proposals/points/:id', adminWriteLimiter, requireAuthRole(['dia_chinh', 'quan_tri']), (req, res, next) => handleUpdate(ptsCfg, req, res, next));
+  router.put('/api/proposals/lines/:id', adminWriteLimiter, requireAuthRole(['dia_chinh', 'quan_tri']), (req, res, next) => handleUpdate(linesCfg, req, res, next));
 
-  router.delete('/api/proposals/points/:id', adminWriteLimiter, requireAuthRole(['dia_chinh', 'quan_tri']), (req, res, next) => handleDelete(ptsCfg, req, res, next));
-  router.delete('/api/proposals/lines/:id', adminWriteLimiter, requireAuthRole(['dia_chinh', 'quan_tri']), (req, res, next) => handleDelete(linesCfg, req, res, next));
+  router.patch('/api/proposals/points/:id', adminWriteLimiter, requireAuthRole(['bien_tap']), (req, res, next) => handleUpdateStatus(ptsCfg, req, res, next));
+  router.patch('/api/proposals/lines/:id', adminWriteLimiter, requireAuthRole(['bien_tap']), (req, res, next) => handleUpdateStatus(linesCfg, req, res, next));
 
-  // Xuất GeoJSON (EPSG:4326) để bên xử lý địa danh đưa vào ArcGIS/QGIS
-  router.get('/api/proposals/export', requireAuthRole(['bien_tap', 'quan_tri']), async (req, res, next) => {
+  router.delete('/api/proposals/points/:id', adminWriteLimiter, requireAuthRole(['dia_chinh']), (req, res, next) => handleDelete(ptsCfg, req, res, next));
+  router.delete('/api/proposals/lines/:id', adminWriteLimiter, requireAuthRole(['dia_chinh']), (req, res, next) => handleDelete(linesCfg, req, res, next));
+
+  // Lịch sử rà soát đề xuất (đã cập nhật qua lô hoặc đã bị từ chối kèm lý do)
+  router.get('/api/proposals/history', requireAuthRole(['dia_chinh', 'bien_tap', 'quan_ly', 'quan_tri']), async (req, res, next) => {
+    try {
+      if (!(await tableExists(pool, 'lich_su_de_xuat'))) {
+        return res.json(buildPendingDataResponse('lich_su_de_xuat', 'Chưa tạo bảng lịch sử rà soát đề xuất.'));
+      }
+      const conditions = [];
+      const params = [];
+      const ketQua = typeof req.query.ket_qua === 'string' ? req.query.ket_qua.trim() : '';
+      if (ketQua === 'da_cap_nhat' || ketQua === 'tu_choi') {
+        params.push(ketQua);
+        conditions.push(`h.ket_qua = $${params.length}`);
+      }
+      const loaiDeXuat = typeof req.query.loai_de_xuat === 'string' ? req.query.loai_de_xuat.trim() : '';
+      if (loaiDeXuat === 'points' || loaiDeXuat === 'lines') {
+        params.push(loaiDeXuat);
+        conditions.push(`h.loai_de_xuat = $${params.length}`);
+      }
+      const sourceTable = normalizeTableName(req.query.source_table);
+      if (sourceTable && (POINT_TABLE_SET.has(sourceTable) || LINE_TABLE_SET.has(sourceTable))) {
+        params.push(sourceTable);
+        conditions.push(`h.source_table = $${params.length}`);
+      }
+      if (req.userRole === 'dia_chinh') {
+        params.push(req.authUser?.ho_ten || '');
+        conditions.push(`h.nguoi_gui = $${params.length}`);
+      }
+
+      const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      const { rows } = await pool.query(
+        `
+          SELECT h.id, h.proposal_id, h.loai_de_xuat, h.source_table, h.object_id, h.loai_thao_tac,
+                 h.ma_xa, x.ten_xa, h.ten_hien_thi, h.du_lieu_cu, h.du_lieu_moi, h.ket_qua,
+                 h.batch_id, h.ghi_chu, h.ly_do_tu_choi, h.nguoi_gui, h.nguoi_xu_ly,
+                 h.nguoi_duyet_lo, h.ngay_gui, h.ngay_xu_ly, h.ngay_luu_tru
+          FROM lich_su_de_xuat h
+          LEFT JOIN xa x ON x.ma_xa = h.ma_xa
+          ${where}
+          ORDER BY h.ngay_luu_tru DESC, h.id DESC
+          LIMIT 500
+        `,
+        params
+      );
+      return res.json({ ready: true, total: rows.length, data: rows });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  // Xuất GeoJSON theo hệ tọa độ yêu cầu (mặc định VN-2000 EPSG:3405) để bên xử lý địa danh đưa vào ArcGIS/QGIS
+  router.get('/api/proposals/export', requireAuthRole(['bien_tap', 'quan_ly', 'quan_tri']), async (req, res, next) => {
     try {
       const kind = req.query.kind === 'lines' ? 'lines' : 'points';
       const cfg = getKindConfig(kind);
       if (!(await tableExists(pool, cfg.proposalTable))) {
         return res.status(404).json(buildPendingDataResponse(cfg.proposalTable, cfg.emptyMsg));
+      }
+
+      const rawCrs = typeof req.query.crs === 'string' && req.query.crs.trim()
+        ? req.query.crs.trim()
+        : DEFAULT_VN2000_CRS;
+      const targetCrs = getCrsByCode(rawCrs);
+      if (!targetCrs) {
+        return res.status(400).json({ error: 'Hệ tọa độ xuất không hợp lệ.' });
       }
 
       const conditions = [];
@@ -385,15 +653,20 @@ function createProposalsRouter({ pool, adminWriteLimiter }) {
       }
       const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
+      params.push(targetCrs.geojsonCrsName);
+      const crsParamIdx = params.length;
+      const exportedGeomExpr = buildTransformFrom4326SqlExpr('COALESCE(p.geom_moi, p.geom_cu)', targetCrs);
+      const precision = targetCrs.isProjected ? 3 : 7;
+
       const { rows } = await pool.query(
         `
           SELECT jsonb_build_object(
             'type', 'FeatureCollection',
-            'crs', jsonb_build_object('type', 'name', 'properties', jsonb_build_object('name', 'EPSG:4326')),
+            'crs', jsonb_build_object('type', 'name', 'properties', jsonb_build_object('name', $${crsParamIdx}::text)),
             'features', COALESCE(jsonb_agg(
               jsonb_build_object(
                 'type', 'Feature',
-                'geometry', ST_AsGeoJSON(COALESCE(p.geom_moi, p.geom_cu), 7)::jsonb,
+                'geometry', ST_AsGeoJSON(${exportedGeomExpr}, ${precision})::jsonb,
                 'properties', jsonb_build_object(
                   'proposal_id', p.id,
                   'source_table', p.source_table,
@@ -406,6 +679,8 @@ function createProposalsRouter({ pool, adminWriteLimiter }) {
                   'ghi_chu', p.ghi_chu,
                   'nguoi_gui', p.nguoi_gui,
                   'ngay_tao', p.ngay_tao,
+                  'nguoi_xu_ly', p.nguoi_xu_ly,
+                  'ngay_cap_nhat', p.ngay_cap_nhat,
                   'du_lieu_cu', p.du_lieu_cu,
                   'du_lieu_moi', p.du_lieu_moi
                 )
@@ -419,7 +694,7 @@ function createProposalsRouter({ pool, adminWriteLimiter }) {
         params
       );
 
-      const fname = `de_xuat_${kind}_${sourceTable || 'tat_ca'}_${status || 'tat_ca'}.geojson`;
+      const fname = `de_xuat_${kind}_${sourceTable || 'tat_ca'}_${status || 'tat_ca'}_${targetCrs.fileTag}.geojson`;
       res.setHeader('Content-Type', 'application/geo+json; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
       return res.json(rows[0].geojson);
@@ -431,4 +706,4 @@ function createProposalsRouter({ pool, adminWriteLimiter }) {
   return router;
 }
 
-module.exports = { createProposalsRouter };
+module.exports = { createProposalsRouter, sanitizeAttributes };
