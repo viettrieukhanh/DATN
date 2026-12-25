@@ -95,3 +95,4 @@ Kỳ vọng: Backend test `11/11` pass, Frontend lint `0 warnings, 0 errors`, bu
 - **Bảo mật & Vector Tiles:** bản đồ công khai dùng **MVT `.pbf`** (`/tiles/communes/*`, `/tiles/places/:table/*`, `/tiles/contours/*`); các endpoint `.geojson` thô và `/api/places/feature/:table/:id` đã khóa sau đăng nhập.
 - **MapLibre `v3.6.2`:** luôn giữ URL tuyệt đối (`absApiUrl`) cho các `<Source>` tile khi chạy qua LAN/Ngrok; không bọc `<Layer>` bằng Fragment `<>...</>` bên trong `<Source>`.
 - **Chỉ có quyền `dia_chinh` sửa dữ liệu qua đề xuất**, không ghi thẳng 7 bảng gốc; chỉ `quan_tri` phê duyệt lô `.geojson` (hoặc cập nhật trực tiếp) trong `/admin`.
+- **Chuyển bộ plugin & skill AI Agent sang máy mới:** xem [SKILLS.md](SKILLS.md) để chép plugin `critical-thinking-partner` + 3 skill cục bộ trong `skills/` và cài lại các plugin GitHub/Marketplace đang dùng.
