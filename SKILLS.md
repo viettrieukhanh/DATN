@@ -1,6 +1,6 @@
 # SKILLS.md — Bộ Plugin & Skill AI Agent cho Dự án DATN
 
-Tài liệu này tổng hợp đầy đủ **30 plugin** (14 plugin bên ngoài đang bật + 1 plugin đóng gói sẵn + 15 plugin cài sẵn/đang tắt) và **3 skill cục bộ** trên máy hiện tại để chuyển sang máy mới nhanh và không sót công cụ nào.
+Tài liệu này tổng hợp toàn bộ **15 plugin đang bật** (`1` plugin đóng gói sẵn + `6` plugin cài từ GitHub + `8` plugin từ Antigravity Marketplace) và **3 skill cục bộ** đang hoạt động trong dự án để chuyển sang máy mới nhanh và gọn.
 
 ---
 
@@ -67,20 +67,3 @@ Mở **Plugins Manager** trong Antigravity để cài/bật lại (kèm đăng n
 | `superpowers` (`v7.0.2`) | https://github.com/obra/superpowers | `brainstorming`, `writing-plans`, `executing-plans`, `systematic-debugging`, `test-driven-development`, `verification-before-completion` |
 | `tavily` (`v2.4.2`) | https://github.com/tavily-ai/skills | MCP `tavily_*`, `tavily-search`, `tavily-research`, `tavily-list`, `tavily-monitor` |
 | `demolab` | Antigravity Marketplace (`demolab`) | `deep-research`, `gemini-frontend-design`, `nano-banana-parallax` |
-
----
-
-## 4. 15 Plugin khác đã cài trên máy (chưa nạp / đang tắt trong phiên)
-
-Ghi nhận đầy đủ từ `%USERPROFILE%\.gemini\config\plugins\` để tiện bật lại nếu cần:
-
-**Có repo GitHub (6):**
-- `firebase` (`v1.0.3`, 13 skills) — https://github.com/firebase/agent-skills
-- `gemini-api` (`v2.16.0`, 6 skills) — https://github.com/google-gemini/gemini-skills
-- `google-cloud-developer` (`v1.1.30`, 5 skills) — https://github.com/google/skills
-- `mobbin` (`v1.5.0`, 4 skills) — https://github.com/mobbin/skills
-- `postman` (`v0.2.0`, 20 skills) — https://github.com/postmanlabs/postman-plugin
-- `vercel-plugin` (`v0.57.0`, 41 skills) — https://github.com/vercel/vercel-plugin
-
-**Tích hợp Google / Antigravity (9):**
-- `android-cli-plugin` (`v1.0.16625370`), `gdocs`, `gdrive`, `gmail`, `gsheets`, `gslides`, `google-antigravity-sdk`, `google-developer-knowledge` (https://developers.google.com/knowledge), `google_maps_platform`.
