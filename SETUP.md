@@ -1,33 +1,41 @@
-# SETUP.md — Hướng dẫn Cài đặt & Bàn giao sang Máy khác
+# SETUP.md — Cài đặt Dự án & AI Agent trên Máy Mới
 
-Tài liệu này viết ngắn gọn để **người dùng hoặc AI Agent** có thể dựng lại toàn bộ hệ thống **WebGIS Thái Nguyên (Địa danh 1:25.000, Đường đồng mức MVT, Địa hình DEM & Lớp phủ Rừng)** trên máy Windows mới.
+Tài liệu hợp nhất từ A–Z để dựng lại toàn bộ **WebGIS Thái Nguyên** (địa danh 1:25.000, đường đồng mức MVT, địa hình DEM 3D, lớp phủ rừng 2017–2025, cổng `/xu-ly`, `/phe-duyet`, `/admin`) **cùng bộ plugin/skill Antigravity** trên máy Windows mới.
 
 ---
 
 ## 1. Yêu cầu môi trường
 - **OS:** Windows 10/11 (PowerShell 5.1+)
-- **Node.js:** `>= 20` (khuyến nghị `20` hoặc `22/24 LTS`)
-- **PostgreSQL + PostGIS:** PostgreSQL `16–18` kèm extension `postgis` (bật sẵn `shp2pgsql` và `psql` trong `bin/`)
-- **Python (tùy chọn, chỉ cần nếu chạy tiền xử lý GIS/tiles lại):** Python `>= 3.10` với `pyogrio`, `pyproj`, `shapely`, `rasterio`, `numpy`, `pillow`
+- **Git:** `git` mới nhất
+- **Node.js:** `>= 20` (khuyến nghị `20`, `22` hoặc `24 LTS`)
+- **PostgreSQL + PostGIS:** PostgreSQL `16–18` kèm extension `postgis` (có sẵn `psql`, `pg_dump`, `pg_restore`, `shp2pgsql`)
+- **Python (tùy chọn):** `>= 3.10` (`pyogrio`, `pyproj`, `shapely`, `rasterio`, `numpy`, `pillow`) — chỉ cần khi sinh lại raster/tiles
 
 ---
 
-## 2. Thành phần phải chép riêng (không nằm trong Git)
-Vì vượt giới hạn `100 MB` của GitHub, các thư mục dưới đây đã được loại trong `.gitignore`. Khi chuyển sang máy mới, **chép tay / qua Google Drive / OneDrive** vào đúng vị trí:
+## 2. Tải mã nguồn & Chép dữ liệu ngoài Git
 
+### Bước 2.1 — Clone mã nguồn
+Khuyến nghị đặt đúng đường dẫn **`D:\DATN`** (một số script như `seed_users.js` đang trỏ đường dẫn này):
+```powershell
+git clone https://github.com/viettrieukhanh/DATN.git D:\DATN
+cd D:\DATN
+```
+
+### Bước 2.2 — Chép tay 3 phần không nằm trong Git (Google Drive / OneDrive / USB)
 1. **`tiles/`** (`~325 MB`) — bắt buộc để chạy 3D DEM, đai cao, độ dốc và lớp phủ rừng:
    - `tiles/terrain/` (`z7–z14`, `3.651` file PNG)
    - `tiles/terrain_classes_grid.bin` + `tiles/terrain_classes_meta.json`
    - `tiles/forest_grid_2017_2025.bin` + `tiles/forest_grid_meta.json`
    - `tiles/forest_zones/` (`*.geojson.gz` + `summary.json`)
    - `tiles/metadata.json`
-2. **`DuLieuTongHop/`** (`~3,88 GB`) — dữ liệu gốc (chỉ cần nếu muốn nạp lại DB hoặc sinh lại tiles):
+2. **`DuLieuTongHop/`** (`~3,88 GB`) — dữ liệu gốc (chỉ cần nếu nạp lại DB hoặc đọc GeoTIFF độ cao):
+   - `DEM_ThaiNguyen.tif`, `Slope_ThaiNguyen.tif`, `Aspect_ThaiNguyen.tif` (cho `/api/terrain/elevation`)
    - `DuLieuTongHop/DATA/XuLyData/Raster/CaoDo_ThaiNguyen.shp` (`+ .dbf, .shx, .prj`)
-   - `DuLieuTongHop/DATA/CSDL/xuLy_*.geojson` (7 lớp địa danh đã chuẩn hóa `EPSG:4326`)
+   - `DuLieuTongHop/DATA/CSDL/xuLy_*.geojson` (7 lớp địa danh `EPSG:4326`)
    - `DuLieuTongHop/ThaiNguyen_RanhGioi/ThaiNguyenPhuongXa/DPDVHC2Cap.shp`
-   - `DEM_ThaiNguyen.tif`, `Slope_ThaiNguyen.tif`, `Aspect_ThaiNguyen.tif` (cho API `/api/terrain/elevation`)
-3. **Bản sao lưu CSDL PostgreSQL (`DATN_TN.dump` hoặc `.sql`)** — **cách nhanh nhất** để giữ nguyên cả `16` bảng (`tinh`, `xa`, 7 bảng địa danh, `duong_dong_muc`, `de_xuat_*`, `nguoi_dung`, `lo_cap_nhat_geojson`).
-   - Xuất từ máy cũ:
+3. **Bản sao lưu CSDL `DATN_TN.dump`** (cách nhanh nhất, giữ đủ **15 bảng** hoạt động):
+   - Xuất trên máy cũ:
      ```powershell
      & "C:\Program Files\PostgreSQL\18\bin\pg_dump.exe" -U postgres -d DATN_TN -Fc -f D:\DATN_TN.dump
      ```
@@ -39,60 +47,93 @@ Vì vượt giới hạn `100 MB` của GitHub, các thư mục dưới đây đ
 
 ---
 
-## 3. Các bước cài đặt cho Agent trên máy mới
+## 3. Cài đặt Dependencies & Biến môi trường
 
-### Bước 1 — Cài đặt dependencies
 ```powershell
 npm --prefix server install
 npm --prefix map install
 ```
 
-### Bước 2 — Tạo file môi trường (không commit `.env`)
-1. Sao chép `server/.env.example` → **`server/.env`**, điền đúng:
+1. Sao chép `server/.env.example` → **`server/.env`**, điền giá trị thực tế (không commit `.env`):
    - `DB_USER`, `DB_PASSWORD`, `DB_HOST=localhost`, `DB_PORT=5432`, `DB_NAME=DATN_TN`
    - `PORT=3001`
-   - `ADMIN_SECRET_KEY=<chuỗi bí mật ngẫu nhiên mạnh>`
+   - `ADMIN_SECRET_KEY=<chuỗi bí mật mạnh ngẫu nhiên>`
    - `ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3001`
+   - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` *(tùy chọn, dùng cho `server/scripts/monitor_bot.js`)*
 2. Sao chép `map/.env.example` → **`map/.env`**, điền:
-   - `VITE_MAP4D_API_KEY=<key Map4D riêng nếu muốn dùng nền Map4D>` *(bỏ trống thì nút Map4D tự mờ, không lỗi)*
+   - `VITE_MAP4D_API_KEY=<key Map4D riêng>` *(bỏ trống thì nút Map4D tự mờ, không lỗi)*
 
-### Bước 3 — Khởi tạo CSDL (chỉ làm nếu KHÔNG restore từ `DATN_TN.dump`)
-1. Tạo database `DATN_TN` và chạy các lược đồ theo thứ tự:
+### Nếu KHÔNG khôi phục từ `DATN_TN.dump` (khởi tạo DB trắng)
+1. Tạo database `DATN_TN` và chạy lược đồ theo thứ tự:
    - `server/scripts/database/schema_v3.sql` (`tinh`, `xa`)
-   - `server/scripts/database/schema_proposals.sql` (`de_xuat_hieu_chinh_diem`, `de_xuat_tuyen`)
+   - `server/scripts/database/schema_proposals.sql` (`de_xuat_hieu_chinh_diem`, `de_xuat_tuyen`, `lich_su_de_xuat`)
    - `server/scripts/database/schema_auth.sql` (`nguoi_dung`, `lo_cap_nhat_geojson`)
-2. Nạp `tinh`, `xa` (`92` xã `EPSG:4326`) và 7 bảng địa danh (`dan_cu`, `hanh_chinh`, `kx_diem`, `sv_diem`, `tv_diem`, `kx_tuyen`, `tv_tuyen`, `SRID=4326`, `GiST`, `FK -> xa(ma_xa)`).
-3. Nạp đường đồng mức (`47.191` dòng, `EPSG:3857 → EPSG:4326`):
-   - Kiểm tra đường dẫn `SHP2PGSQL` và `PSQL` trong `server/scripts/database/load_contours.js` khớp phiên bản PostgreSQL trên máy mới.
-   - Chạy: `node server/scripts/database/load_contours.js`
-4. Khởi tạo 4 tài khoản nội bộ (`admin`, `bientap`, `diachinh`, `kiemlam`):
+2. Nạp `tinh`, `xa` (`92` xã `EPSG:4326`) và 7 bảng địa danh (`dan_cu`, `hanh_chinh`, `kx_diem`, `sv_diem`, `tv_diem`, `kx_tuyen`, `tv_tuyen`).
+3. Nạp đường đồng mức (`47.191` dòng): kiểm tra đường dẫn `SHP2PGSQL`/`PSQL` trong `server/scripts/database/load_contours.js` khớp phiên bản PostgreSQL rồi chạy:
+   ```powershell
+   node server/scripts/database/load_contours.js
+   ```
+4. Tạo **5 tài khoản nội bộ** (`admin`, `quanly`, `bientap`, `diachinh`, `kiemlam`):
    ```powershell
    node server/scripts/database/seed_users.js
    ```
-   *(Lưu lại mật khẩu tạm in ra màn hình, đổi lại ngay trong `/admin` sau khi đăng nhập.)*
+   *(Lưu mật khẩu tạm in ra màn hình, đổi ngay trong `/admin`. Nếu clone khác `D:\DATN`, sửa 2 đường dẫn tuyệt đối trong `seed_users.js` trước khi chạy.)*
 
-### Bước 4 — Kiểm chứng trước khi bàn giao
+---
+
+## 4. Kiểm chứng & Khởi chạy
+
 ```powershell
 npm --prefix server test
 npm --prefix map run lint
 npm --prefix map run build
 ```
-Kỳ vọng: Backend test `11/11` pass, Frontend lint `0 warnings, 0 errors`, build pass.
+Kỳ vọng: Backend **`23/23`** unit test pass, Frontend lint `0 warnings, 0 errors`, build pass.
 
-### Bước 5 — Khởi chạy hệ thống
-- Chạy `CHAY_DU_AN.bat` (mở Backend `:3001` và Frontend `:5173`), dừng bằng `DUNG_DU_AN.bat`.
+- Khởi chạy dev (tự reload FE `:5173` + BE `:3001`): `CHAY_DU_AN.bat`
+- Dừng hệ thống: `DUNG_DU_AN.bat`
+- Chia sẻ Internet (Production / Cloudflare / Ngrok): `CHIA_SE.bat`
+- Deploy máy chủ điện thoại RMX2032: `DIEN_THOAI.bat`
 - Kiểm tra nhanh:
-  - `GET http://localhost:3001/health` → `{"status":"ok","database":"connected"}`
-  - `GET http://localhost:3001/api/system/data-status` → đủ `16` bảng (`14`+ bảng `ready: true`)
-  - Bản đồ WebGIS: `http://localhost:5173`
-  - Cổng Xử lý GIS & Quản trị: `http://localhost:5173/admin` (hoặc `:3001/admin`)
+  - `http://localhost:3001/health` → `{"status":"ok","database":"connected"}`
+  - `http://localhost:3001/api/system/data-status` → trạng thái các bảng `DATN_TN`
+  - WebGIS chính: `http://localhost:5173`
+  - Cổng nội bộ: `/xu-ly` (`bien_tap`), `/phe-duyet` (`quan_ly`), `/admin` (`quan_tri`)
 
 ---
 
-## 4. Lưu ý kỹ thuật quan trọng (tránh vấp)
-- **Không** chạy các script legacy `extract_terrain.py`, `update_terrain_db.js` (đã cũ, xem `AGENTS.md`). File `CAP_NHAT_DIA_HINH.bat` cũ đã được dọn sang `.backup/bat_20261223/`.
-- **Xung đột `PROJ_LIB` trên Windows:** không xóa biến `PROJ_LIB` hệ thống của PostgreSQL; nếu mở QGIS cần set tạm trong file `.bat`.
-- **Bảo mật & Vector Tiles:** bản đồ công khai dùng **MVT `.pbf`** (`/tiles/communes/*`, `/tiles/places/:table/*`, `/tiles/contours/*`); các endpoint `.geojson` thô và `/api/places/feature/:table/:id` đã khóa sau đăng nhập.
-- **MapLibre `v3.6.2`:** luôn giữ URL tuyệt đối (`absApiUrl`) cho các `<Source>` tile khi chạy qua LAN/Ngrok; không bọc `<Layer>` bằng Fragment `<>...</>` bên trong `<Source>`.
-- **Chỉ có quyền `dia_chinh` sửa dữ liệu qua đề xuất**, không ghi thẳng 7 bảng gốc; chỉ `quan_tri` phê duyệt lô `.geojson` (hoặc cập nhật trực tiếp) trong `/admin`.
-- **Chuyển bộ plugin & skill AI Agent sang máy mới:** xem [SKILLS.md](SKILLS.md) để chép plugin `critical-thinking-partner` + 3 skill cục bộ trong `skills/` và cài lại các plugin GitHub/Marketplace đang dùng.
+## 5. Cài lại bộ Plugin & Skill AI Agent (Antigravity)
+
+Chi tiết đầy đủ xem tại [SKILLS.md](SKILLS.md). Chạy nhanh 2 khối lệnh PowerShell tại `D:\DATN`:
+
+### 5.1 — Chép plugin `critical` và 3 skill cục bộ (có sẵn trong repo)
+```powershell
+New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.gemini\config\plugins", "$env:USERPROFILE\.gemini\config\skills" | Out-Null
+Copy-Item -Recurse -Force ".\skills\plugins\critical-thinking-partner" "$env:USERPROFILE\.gemini\config\plugins\"
+Copy-Item -Recurse -Force ".\skills\custom\*" "$env:USERPROFILE\.gemini\config\skills\"
+```
+
+### 5.2 — Clone 6 plugin GitHub đang hoạt động
+```powershell
+$p = "$env:USERPROFILE\.gemini\config\plugins"
+git clone https://github.com/anthropics/skills.git "$p\anthropic-skills"
+git clone https://github.com/tt-a1i/archify.git "$p\archify"
+git clone https://github.com/colbymchenry/codegraph.git "$p\codegraph"
+git clone https://github.com/cathrynlavery/diagram-design.git "$p\diagram-design"
+git clone https://github.com/blader/humanizer.git "$p\humanizer"
+git clone https://github.com/dietrichgebert/ponytail.git "$p\ponytail"
+```
+
+### 5.3 — Bật 8 plugin từ Antigravity Plugins Manager
+`cloudflare`, `context7`, `chrome-devtools-plugin`, `data-agent-kit-plugin`, `figma`, `superpowers`, `tavily`, `demolab` *(đăng nhập lại tài khoản MCP nếu dùng)*.
+
+*(Lưu ý: không chép bản sao `critical-thinking-partner` vào `.agents/` để tránh nạp trùng rule toàn cục.)*
+
+---
+
+## 6. Lưu ý kỹ thuật tránh vấp
+- **Không chạy** script legacy `extract_terrain.py`, `update_terrain_db.js` (xem `AGENTS.md`).
+- **Xung đột `PROJ_LIB` trên Windows:** không xóa biến hệ thống của PostgreSQL; nếu mở QGIS hãy set tạm `PROJ_LIB`/`PROJ_DATA` trong `.bat`.
+- **Phân quyền 6 vai trò & khóa phiên đơn:** không có đăng ký công khai; `quan_tri` và `quan_ly` khóa cứng 1 phiên (30 phút không hoạt động); 4 vai trò còn lại xác nhận đổi thiết bị (10 phút).
+- **Quy trình dữ liệu gốc:** `dia_chinh` chỉ gửi đề xuất → `bien_tap` tiếp thu/xuất VN-2000 (`EPSG:3405`) & nộp lô → chỉ `quan_ly` duyệt ghi đè 7 bảng gốc (tự lưu `_backup_<table>`, xóa file staging, chuyển sang `lich_su_de_xuat`).
+- **Sơ đồ hệ thống mới nhất:** `BaoCao/diagrams/` (`usecase-he-thong`, `erd-csdl-postgis`, `luong-xu-ly-du-lieu`).
