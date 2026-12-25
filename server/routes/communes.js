@@ -6,31 +6,42 @@ const { tableExists } = require('../utils/dbHelpers');
 function createCommunesRouter({ pool }) {
   const router = express.Router();
   let provinceBoundaryCache = null;
+  let provinceBoundaryInflight = null;
 
   // Đường bao ngoài toàn tỉnh Thái Nguyên (gộp chính xác từ 92 xã, không làm phẳng) để khớp khít ranh xã & mask mờ
   router.get('/api/map/province-boundary.geojson', async (req, res, next) => {
     try {
       if (!provinceBoundaryCache) {
-        const result = await pool.query(`
-          SELECT jsonb_build_object(
-            'type', 'Feature',
-            'properties', jsonb_build_object('ma_tinh', '19', 'ten_tinh', 'Thái Nguyên'),
-            'geometry', ST_AsGeoJSON(
-              ST_UnaryUnion(ST_Collect(geom)),
-              6
-            )::jsonb
-          ) AS feature
-          FROM xa
-          WHERE geom IS NOT NULL
-        `);
-        const feature = result.rows[0]?.feature;
-        if (!feature || !feature.geometry) {
+        if (!provinceBoundaryInflight) {
+          provinceBoundaryInflight = pool.query(`
+            SELECT jsonb_build_object(
+              'type', 'Feature',
+              'properties', jsonb_build_object('ma_tinh', '19', 'ten_tinh', 'Thái Nguyên'),
+              'geometry', ST_AsGeoJSON(
+                ST_UnaryUnion(ST_Collect(geom)),
+                6
+              )::jsonb
+            ) AS feature
+            FROM xa
+            WHERE geom IS NOT NULL
+          `).then((result) => {
+            const feat = result.rows[0]?.feature;
+            if (feat && feat.geometry) {
+              provinceBoundaryCache = JSON.stringify(feat);
+            }
+            return provinceBoundaryCache;
+          }).finally(() => {
+            provinceBoundaryInflight = null;
+          });
+        }
+        await provinceBoundaryInflight;
+        if (!provinceBoundaryCache) {
           return res.status(404).json({ error: 'Chưa có dữ liệu ranh giới tỉnh.' });
         }
-        provinceBoundaryCache = feature;
       }
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=3600');
-      return res.json(provinceBoundaryCache);
+      return res.send(provinceBoundaryCache);
     } catch (error) {
       return next(error);
     }
@@ -39,14 +50,15 @@ function createCommunesRouter({ pool }) {
   // Khóa endpoint GeoJSON ranh giới thô (bản đồ công khai dùng Vector Tiles /tiles/communes/*)
   router.get('/api/map/communes.geojson', requireAuthRole(['quan_tri']), async (req, res, next) => {
     try {
-      const { geojson, etag } = await getCommunesGeoJson(pool);
+      const { serialized, etag } = await getCommunesGeoJson(pool);
       res.setHeader('Cache-Control', 'private, max-age=300');
       res.setHeader('ETag', etag);
 
       if (req.headers['if-none-match'] === etag) {
         return res.status(304).end();
       }
-      return res.json(geojson);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      return res.send(serialized);
     } catch (error) {
       return next(error);
     }
@@ -55,14 +67,15 @@ function createCommunesRouter({ pool }) {
   // Khóa endpoint đường ranh giới GeoJSON thô (bản đồ công khai dùng Vector Tiles /tiles/communes/*)
   router.get('/api/map/commune-borders.geojson', requireAuthRole(['quan_tri']), async (req, res, next) => {
     try {
-      const { geojson, etag } = await getCommuneBordersGeoJson(pool);
+      const { serialized, etag } = await getCommuneBordersGeoJson(pool);
       res.setHeader('Cache-Control', 'private, max-age=300');
       res.setHeader('ETag', etag);
 
       if (req.headers['if-none-match'] === etag) {
         return res.status(304).end();
       }
-      return res.json(geojson);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      return res.send(serialized);
     } catch (error) {
       return next(error);
     }

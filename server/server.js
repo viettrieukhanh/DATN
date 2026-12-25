@@ -1,11 +1,12 @@
+const http = require('http');
 const path = require('path');
 const express = require('express');
 const { createPool } = require('./config/db');
+const { createSessionHub, attachSessionWebSocket } = require('./utils/sessionWs');
 const {
   createCorsMiddleware,
   securityHeaders,
   getConfiguredAdminKey,
-  isValidAdminKey,
   createRateLimiter
 } = require('./middlewares/security');
 const { createAttachAuthMiddleware } = require('./middlewares/auth');
@@ -25,8 +26,8 @@ const { createSystemRouter } = require('./routes/system');
 const app = express();
 const PORT = process.env.PORT || 3001;
 
-// Hỗ trợ nhận đúng IP client khi đứng sau Ngrok / Reverse Proxy
-app.set('trust proxy', 1);
+// Chỉ tin X-Forwarded-For từ reverse proxy loopback (cloudflared / nginx cục bộ) tránh giả mạo IP
+app.set('trust proxy', 'loopback');
 
 app.use(securityHeaders);
 app.use(createCorsMiddleware());
@@ -57,6 +58,7 @@ const searchLimiter = createRateLimiter({
   message: 'Quá nhiều yêu cầu tìm kiếm. Vui lòng thử lại sau ít giây.'
 });
 app.use(createAttachAuthMiddleware(pool));
+const sessionHub = createSessionHub();
 const serverMonitor = createServerMonitor();
 app.use(serverMonitor.middleware);
 app.use(createAdminImportRouter({
@@ -67,7 +69,8 @@ app.use(express.json({ limit: '1mb' }));
 app.use(createAuthRouter({
   pool,
   verifyKeyLimiter,
-  adminWriteLimiter: adminWriteLimiter.middleware
+  adminWriteLimiter: adminWriteLimiter.middleware,
+  sessionHub
 }));
 
 // Phục vụ cổng nội bộ theo 3 đường dẫn (/admin, /xu-ly, /phe-duyet) & Static Tiles (/tiles/*)
@@ -79,7 +82,7 @@ for (const portalPath of ['/admin', '/xu-ly', '/phe-duyet']) {
     res.sendFile(portalEntryFile);
   });
 }
-app.use(createForestTilesRouter());
+app.use(createForestTilesRouter({ tileLimiter }));
 app.use(createContoursRouter({ pool, tileLimiter }));
 app.use(createVectorTilesRouter({ pool, tileLimiter }));
 app.use('/tiles', express.static(path.join(__dirname, '../tiles'), { maxAge: '1h' }));
@@ -117,32 +120,6 @@ app.get('/health', async (req, res) => {
   }
 });
 
-app.post('/api/admin/verify-key', (req, res) => {
-  if (!getConfiguredAdminKey()) {
-    return res.status(503).json({
-      success: false,
-      error: 'Máy chủ chưa cấu hình ADMIN_SECRET_KEY trong file .env.'
-    });
-  }
-
-  const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
-  if (!verifyKeyLimiter.check(clientIp)) {
-    return res.status(429).json({
-      success: false,
-      error: 'Nhập sai quá nhiều lần. Vui lòng thử lại sau ít phút.'
-    });
-  }
-
-  const key = req.body && typeof req.body.key === 'string' ? req.body.key : '';
-  if (isValidAdminKey(key)) {
-    verifyKeyLimiter.reset(clientIp);
-    return res.json({ success: true, message: 'Khóa quản trị chính xác.' });
-  }
-
-  verifyKeyLimiter.record(clientIp);
-  return res.status(401).json({ success: false, error: 'Khóa quản trị không chính xác.' });
-});
-
 app.use(createCommunesRouter({ pool }));
 app.use(createPlacesRouter({ pool, searchLimiter: searchLimiter.middleware }));
 app.use(createTerrainRouter({ pool }));
@@ -155,9 +132,19 @@ app.use(createSystemRouter({ pool, monitor: serverMonitor }));
 
 // Centralized error handler: không làm rò rỉ stack trace / lỗi nội bộ ra client
 app.use((err, req, res, next) => {
-  console.error('Unhandled API Error:', err);
   if (res.headersSent) return next(err);
-  res.status(err.statusCode || 500).json({ error: 'Internal Server Error' });
+  if (err?.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Dữ liệu JSON gửi lên không hợp lệ.' });
+  }
+  if (err?.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Dung lượng dữ liệu vượt quá giới hạn cho phép.' });
+  }
+  const status = err?.statusCode || err?.status || 500;
+  if (status >= 400 && status < 500 && err?.message) {
+    return res.status(status).json({ error: err.message });
+  }
+  console.error('Unhandled API Error:', err);
+  return res.status(500).json({ error: 'Internal Server Error' });
 });
 
 if (require.main === module) {
@@ -170,9 +157,11 @@ if (require.main === module) {
     .then(() => console.log('Đã kết nối thành công tới PostgreSQL Connection Pool.'))
     .catch((err) => console.error('Lỗi kết nối cơ sở dữ liệu:', err));
 
-  app.listen(PORT, () => {
+  const httpServer = http.createServer(app);
+  attachSessionWebSocket(httpServer, pool, sessionHub);
+  httpServer.listen(PORT, () => {
     console.log(`Backend API Server running at http://localhost:${PORT}`);
   });
 }
 
-module.exports = { app, pool };
+module.exports = { app, pool, sessionHub };

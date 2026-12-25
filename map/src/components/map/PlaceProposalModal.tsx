@@ -550,7 +550,7 @@ export const PlaceProposalModal: React.FC<PlaceProposalModalProps> = ({
           </>
         ) : (
           <p className="text-[11px] text-[#475e58] italic border-t border-[#d8e4e0] pt-2">
-            Chế độ chỉ xem ({ROLE_META[userRole].shortLabel}). Chuyển sang vai trò Địa chính để gửi đề xuất hiệu chỉnh.
+            Chế độ chỉ xem ({ROLE_META[userRole].shortLabel}). Đăng nhập bằng tài khoản Địa chính để gửi đề xuất hiệu chỉnh.
           </p>
         )}
       </form>

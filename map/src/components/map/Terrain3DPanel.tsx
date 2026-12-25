@@ -14,6 +14,7 @@ import {
 import { apiUrl } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import {
+  FOREST_YEARS,
   resolveForestComparePair,
   type ForestChangeFilter,
   type ForestCompareMode,
@@ -21,7 +22,6 @@ import {
   type RasterOverlayLayer
 } from '../../types/domain';
 
-const FOREST_YEARS = [2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025];
 const HAS_MAP4D_KEY = Boolean((import.meta.env.VITE_MAP4D_API_KEY || '').trim());
 
 const LAYER_OPTIONS: { id: RasterOverlayLayer; label: string; icon: React.ReactNode }[] = [
@@ -123,7 +123,14 @@ export const Terrain3DPanel: React.FC = () => {
   }, [activeRasterLayer, zoneSummaryMap]);
 
   useEffect(() => {
-    if (!playingForest || activeRasterLayer !== 'forest' || forestCompareMode === 'pair' || sliderMin >= sliderMax) return;
+    if (activeRasterLayer !== 'forest' || forestCompareMode === 'pair' || sliderMin >= sliderMax) {
+      if (playingForest) {
+        const t = window.setTimeout(() => setPlayingForest(false), 0);
+        return () => window.clearTimeout(t);
+      }
+      return;
+    }
+    if (!playingForest) return;
     const timer = setInterval(() => {
       const current = useAppStore.getState().activeForestYear;
       if (current >= sliderMax) {

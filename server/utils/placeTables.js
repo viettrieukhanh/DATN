@@ -6,16 +6,6 @@ const POINT_TABLE_SET = new Set(POINT_TABLES);
 const LINE_TABLE_SET = new Set(LINE_TABLES);
 const ALL_PLACE_TABLE_SET = new Set(ALL_PLACE_TABLES);
 
-const PLACE_LABELS = Object.freeze({
-  dan_cu: 'Dân cư',
-  hanh_chinh: 'Trụ sở hành chính',
-  kx_diem: 'KT - XH (Điểm)',
-  sv_diem: 'Sơn văn',
-  tv_diem: 'Thủy văn (Điểm)',
-  kx_tuyen: 'KT - XH / GT (Tuyến)',
-  tv_tuyen: 'Thủy văn (Tuyến)'
-});
-
 const PROPOSAL_STATUSES = Object.freeze(['cho_xu_ly', 'dang_xu_ly', 'da_xu_ly', 'tu_choi']);
 const PROPOSAL_ACTIONS = Object.freeze(['them', 'sua', 'xoa']);
 
@@ -36,17 +26,21 @@ function isPlaceTable(table) {
 }
 
 const VI_DIACRITIC_GROUPS = Object.freeze([
-  ['a', 'àáạảãâầấậẩẫăằắặẳẵ'],
-  ['e', 'èéẹẻẽêềếệểễ'],
-  ['i', 'ìíịỉĩ'],
-  ['o', 'òóọỏõôồốộổỗơờớợởỡ'],
-  ['u', 'ùúụủũưừứựửữ'],
-  ['y', 'ỳýỵỷỹ'],
-  ['d', 'đ']
+  ['a', 'àáạảãâầấậẩẫăằắặẳẵÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴ'],
+  ['e', 'èéẹẻẽêềếệểễÈÉẸẺẼÊỀẾỆỂỄ'],
+  ['i', 'ìíịỉĩÌÍỊỈĨ'],
+  ['o', 'òóọỏõôồốộổỗơờớợởỡÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠ'],
+  ['u', 'ùúụủũưừứựửữÙÚỤỦŨƯỪỨỰỬỮ'],
+  ['y', 'ỳýỵỷỹỲÝỴỶỸ'],
+  ['d', 'đĐ']
 ]);
 
 const VI_FROM_CHARS = VI_DIACRITIC_GROUPS.map(([, chars]) => chars).join('');
 const VI_TO_CHARS = VI_DIACRITIC_GROUPS.map(([base, chars]) => base.repeat(chars.length)).join('');
+
+function escapeLikePattern(str) {
+  return String(str || '').replace(/[\\%_]/g, '\\$&');
+}
 
 function normalizeViText(raw) {
   if (typeof raw !== 'string') return '';
@@ -75,13 +69,13 @@ module.exports = {
   POINT_TABLES,
   LINE_TABLES,
   ALL_PLACE_TABLES,
-  PLACE_LABELS,
   PROPOSAL_STATUSES,
   PROPOSAL_ACTIONS,
   VI_FROM_CHARS,
   VI_TO_CHARS,
   normalizeTableName,
   normalizeViText,
+  escapeLikePattern,
   buildUnaccentSqlExpr,
   isPointTable,
   isLineTable,

@@ -1,12 +1,18 @@
 const fs = require('fs');
 const path = require('path');
+const { promisify } = require('util');
 const zlib = require('zlib');
+
+const inflateAsync = promisify(zlib.inflate);
+const deflateAsync = promisify(zlib.deflate);
 
 const TILE_SIZE = 256;
 const PADDED_SIZE = TILE_SIZE + 2;
 const PIXEL_COUNT = TILE_SIZE * TILE_SIZE;
 const ORIGIN_SHIFT = 20037508.342789244;
 const MAX_INSPECT_PIXELS = 400000;
+const MAX_PNG_CACHE = 400;
+const MISSING_RETRY_MS = 30 * 1000;
 const TILES_ROOT = path.resolve(__dirname, '../../tiles');
 const GRID_BIN_PATH = path.join(TILES_ROOT, 'forest_grid_2017_2025.bin');
 const GRID_META_PATH = path.join(TILES_ROOT, 'forest_grid_meta.json');
@@ -103,7 +109,7 @@ const SLOPE_TRNS_CHUNK = makeChunk('tRNS', Buffer.from([0, 190, 200, 215, 225, 2
 
 const IEND_CHUNK = makeChunk('IEND', Buffer.alloc(0));
 
-function encodeIndexedPng(indices, plteChunk = PLTE_CHUNK, trnsChunk = TRNS_CHUNK) {
+function buildRawIndexedBuffer(indices) {
   const stride = TILE_SIZE + 1;
   const raw = Buffer.alloc(TILE_SIZE * stride);
   for (let row = 0; row < TILE_SIZE; row += 1) {
@@ -112,56 +118,133 @@ function encodeIndexedPng(indices, plteChunk = PLTE_CHUNK, trnsChunk = TRNS_CHUN
     raw[dstOffset] = 0;
     Buffer.from(indices.buffer, indices.byteOffset + srcOffset, TILE_SIZE).copy(raw, dstOffset + 1);
   }
+  return raw;
+}
 
-  const compressed = zlib.deflateSync(raw, { level: 4 });
+function encodeIndexedPng(indices, plteChunk = PLTE_CHUNK, trnsChunk = TRNS_CHUNK) {
+  const compressed = zlib.deflateSync(buildRawIndexedBuffer(indices), { level: 4 });
+  const idatChunk = makeChunk('IDAT', compressed);
+  return Buffer.concat([PNG_SIGNATURE, IHDR_CHUNK, plteChunk, trnsChunk, idatChunk, IEND_CHUNK]);
+}
+
+async function encodeIndexedPngAsync(indices, plteChunk = PLTE_CHUNK, trnsChunk = TRNS_CHUNK) {
+  const compressed = await deflateAsync(buildRawIndexedBuffer(indices), { level: 4 });
   const idatChunk = makeChunk('IDAT', compressed);
   return Buffer.concat([PNG_SIGNATURE, IHDR_CHUNK, plteChunk, trnsChunk, idatChunk, IEND_CHUNK]);
 }
 
 const EMPTY_PNG = encodeIndexedPng(new Uint8Array(PIXEL_COUNT));
 
-let cachedGridState = null;
-let cachedTerrainClassesState = undefined;
+const pngCache = new Map();
 
-function loadTerrainClassesGrid() {
-  if (cachedTerrainClassesState !== undefined) return cachedTerrainClassesState;
-  if (!fs.existsSync(TERRAIN_CLASSES_BIN_PATH) || !fs.existsSync(TERRAIN_CLASSES_META_PATH)) {
-    cachedTerrainClassesState = null;
-    return null;
-  }
-  const meta = JSON.parse(fs.readFileSync(TERRAIN_CLASSES_META_PATH, 'utf8'));
-  const compressed = fs.readFileSync(TERRAIN_CLASSES_BIN_PATH);
-  const grid = new Uint8Array(zlib.inflateSync(compressed));
-  const pxW = (meta.right - meta.left) / meta.width;
-  const pxH = (meta.top - meta.bottom) / meta.height;
-  cachedTerrainClassesState = { meta, grid, pxW, pxH };
-  return cachedTerrainClassesState;
+function getCachedPng(key) {
+  if (!pngCache.has(key)) return undefined;
+  const val = pngCache.get(key);
+  pngCache.delete(key);
+  pngCache.set(key, val);
+  return val;
 }
 
-function loadForestGrid() {
-  if (cachedGridState) return cachedGridState;
-  const meta = JSON.parse(fs.readFileSync(GRID_META_PATH, 'utf8'));
-  const compressed = fs.readFileSync(GRID_BIN_PATH);
-  const inflated = zlib.inflateSync(compressed);
-  // Sao chép sang ArrayBuffer căn chỉnh byte 0 để tạo Uint16Array an toàn trên mọi nền tảng
-  const alignedBytes = new Uint8Array(inflated.length);
-  alignedBytes.set(inflated);
-  const grid = new Uint16Array(alignedBytes.buffer);
-  const pxW = (meta.right - meta.left) / meta.width;
-  const pxH = (meta.top - meta.bottom) / meta.height;
+function setCachedPng(key, buf) {
+  if (pngCache.has(key)) pngCache.delete(key);
+  else if (pngCache.size >= MAX_PNG_CACHE) {
+    const oldest = pngCache.keys().next().value;
+    pngCache.delete(oldest);
+  }
+  pngCache.set(key, buf);
+}
 
-  // Bảng diện tích thực (ha) theo từng hàng y (hiệu chỉnh cos^2(lat) từ EPSG:3857)
-  const rowHa = new Float64Array(meta.height);
-  const cellAreaM2 = pxW * pxH;
-  for (let r = 0; r < meta.height; r += 1) {
-    const my = meta.top - (r + 0.5) * pxH;
-    const lat = 2.0 * Math.atan(Math.exp((my / ORIGIN_SHIFT) * Math.PI)) - Math.PI / 2.0;
-    const c = Math.cos(lat);
-    rowHa[r] = (cellAreaM2 * c * c) / 10000.0;
+let cachedGridState = null;
+let gridMissingRetryAt = 0;
+let gridInflight = null;
+
+let cachedTerrainClassesState = null;
+let terrainMissingRetryAt = 0;
+let terrainInflight = null;
+
+async function loadTerrainClassesGrid() {
+  if (cachedTerrainClassesState) return cachedTerrainClassesState;
+  if (Date.now() < terrainMissingRetryAt) return null;
+  if (terrainInflight) return terrainInflight;
+
+  if (!fs.existsSync(TERRAIN_CLASSES_BIN_PATH) || !fs.existsSync(TERRAIN_CLASSES_META_PATH)) {
+    terrainMissingRetryAt = Date.now() + MISSING_RETRY_MS;
+    return null;
   }
 
-  cachedGridState = { meta, grid, pxW, pxH, rowHa };
-  return cachedGridState;
+  terrainInflight = (async () => {
+    const [metaRaw, compressed] = await Promise.all([
+      fs.promises.readFile(TERRAIN_CLASSES_META_PATH, 'utf8'),
+      fs.promises.readFile(TERRAIN_CLASSES_BIN_PATH)
+    ]);
+    const meta = JSON.parse(metaRaw);
+    const inflated = await inflateAsync(compressed);
+    const grid = new Uint8Array(inflated.buffer, inflated.byteOffset, inflated.byteLength);
+    const pxW = (meta.right - meta.left) / meta.width;
+    const pxH = (meta.top - meta.bottom) / meta.height;
+    cachedTerrainClassesState = { meta, grid, pxW, pxH };
+    terrainMissingRetryAt = 0;
+    return cachedTerrainClassesState;
+  })().catch((err) => {
+    terrainMissingRetryAt = Date.now() + MISSING_RETRY_MS;
+    throw err;
+  }).finally(() => {
+    terrainInflight = null;
+  });
+
+  return terrainInflight;
+}
+
+async function loadForestGrid() {
+  if (cachedGridState) return cachedGridState;
+  if (Date.now() < gridMissingRetryAt) return null;
+  if (gridInflight) return gridInflight;
+
+  if (!fs.existsSync(GRID_BIN_PATH) || !fs.existsSync(GRID_META_PATH)) {
+    gridMissingRetryAt = Date.now() + MISSING_RETRY_MS;
+    return null;
+  }
+
+  gridInflight = (async () => {
+    const [metaRaw, compressed] = await Promise.all([
+      fs.promises.readFile(GRID_META_PATH, 'utf8'),
+      fs.promises.readFile(GRID_BIN_PATH)
+    ]);
+    const meta = JSON.parse(metaRaw);
+    const inflated = await inflateAsync(compressed);
+    // Dùng zero-copy Uint16Array khi byteOffset/byteLength căn chỉnh 2 byte để tiết kiệm ~139 MB RAM đỉnh
+    let grid;
+    if (inflated.byteOffset % 2 === 0 && inflated.byteLength % 2 === 0) {
+      grid = new Uint16Array(inflated.buffer, inflated.byteOffset, inflated.byteLength / 2);
+    } else {
+      const alignedBytes = new Uint8Array(inflated.length);
+      alignedBytes.set(inflated);
+      grid = new Uint16Array(alignedBytes.buffer);
+    }
+    const pxW = (meta.right - meta.left) / meta.width;
+    const pxH = (meta.top - meta.bottom) / meta.height;
+
+    // Bảng diện tích thực (ha) theo từng hàng y (hiệu chỉnh cos^2(lat) từ EPSG:3857)
+    const rowHa = new Float64Array(meta.height);
+    const cellAreaM2 = pxW * pxH;
+    for (let r = 0; r < meta.height; r += 1) {
+      const my = meta.top - (r + 0.5) * pxH;
+      const lat = 2.0 * Math.atan(Math.exp((my / ORIGIN_SHIFT) * Math.PI)) - Math.PI / 2.0;
+      const c = Math.cos(lat);
+      rowHa[r] = (cellAreaM2 * c * c) / 10000.0;
+    }
+
+    cachedGridState = { meta, grid, pxW, pxH, rowHa };
+    gridMissingRetryAt = 0;
+    return cachedGridState;
+  })().catch((err) => {
+    gridMissingRetryAt = Date.now() + MISSING_RETRY_MS;
+    throw err;
+  }).finally(() => {
+    gridInflight = null;
+  });
+
+  return gridInflight;
 }
 
 function classifyCell(cell, hasFrom, fromBit, toBit, showLoss, showGain) {
@@ -181,7 +264,13 @@ function classifyCell(cell, hasFrom, fromBit, toBit, showLoss, showGain) {
  * bên trong từng khoảnh mất/bổ sung để các vùng tách biệt hoàn toàn, không đè nét.
  */
 async function renderForestRangeTile(fromYear, toYear, z, x, y, show = 'all') {
-  const { meta, grid, pxW, pxH } = loadForestGrid();
+  const cacheKey = `f:${fromYear}:${toYear}:${show}:${z}/${x}/${y}`;
+  const cached = getCachedPng(cacheKey);
+  if (cached !== undefined) return cached || EMPTY_PNG;
+
+  const state = await loadForestGrid();
+  if (!state) return EMPTY_PNG;
+  const { meta, grid, pxW, pxH } = state;
   const tileSpan = (2.0 * ORIGIN_SHIFT) / (1 << z);
   const minx = -ORIGIN_SHIFT + x * tileSpan;
   const maxx = minx + tileSpan;
@@ -189,6 +278,7 @@ async function renderForestRangeTile(fromYear, toYear, z, x, y, show = 'all') {
   const miny = maxy - tileSpan;
 
   if (maxx <= meta.left || minx >= meta.right || maxy <= meta.bottom || miny >= meta.top) {
+    setCachedPng(cacheKey, null);
     return EMPTY_PNG;
   }
 
@@ -232,7 +322,10 @@ async function renderForestRangeTile(fromYear, toYear, z, x, y, show = 'all') {
     }
   }
 
-  if (!hasVisible) return EMPTY_PNG;
+  if (!hasVisible) {
+    setCachedPng(cacheKey, null);
+    return EMPTY_PNG;
+  }
 
   const indices = new Uint8Array(PIXEL_COUNT);
   for (let row = 0; row < TILE_SIZE; row += 1) {
@@ -261,7 +354,9 @@ async function renderForestRangeTile(fromYear, toYear, z, x, y, show = 'all') {
     }
   }
 
-  return encodeIndexedPng(indices);
+  const buf = await encodeIndexedPngAsync(indices);
+  setCachedPng(cacheKey, buf);
+  return buf;
 }
 
 /**
@@ -269,7 +364,11 @@ async function renderForestRangeTile(fromYear, toYear, z, x, y, show = 'all') {
  * đồng bộ cơ chế nearest-neighbor với lớp phủ rừng để không bị nhòe/lóa khi zoom gần.
  */
 async function renderTerrainClassTile(layer, z, x, y) {
-  const state = loadTerrainClassesGrid();
+  const cacheKey = `t:${layer}:${z}/${x}/${y}`;
+  const cached = getCachedPng(cacheKey);
+  if (cached !== undefined) return cached || EMPTY_PNG;
+
+  const state = await loadTerrainClassesGrid();
   if (!state) return EMPTY_PNG;
 
   const { meta, grid, pxW, pxH } = state;
@@ -280,6 +379,7 @@ async function renderTerrainClassTile(layer, z, x, y) {
   const miny = maxy - tileSpan;
 
   if (maxx <= meta.left || minx >= meta.right || maxy <= meta.bottom || miny >= meta.top) {
+    setCachedPng(cacheKey, null);
     return EMPTY_PNG;
   }
 
@@ -317,10 +417,15 @@ async function renderTerrainClassTile(layer, z, x, y) {
     }
   }
 
-  if (!hasVisible) return EMPTY_PNG;
-  return isElevation
-    ? encodeIndexedPng(indices, ELEVATION_PLTE_CHUNK, ELEVATION_TRNS_CHUNK)
-    : encodeIndexedPng(indices, SLOPE_PLTE_CHUNK, SLOPE_TRNS_CHUNK);
+  if (!hasVisible) {
+    setCachedPng(cacheKey, null);
+    return EMPTY_PNG;
+  }
+  const buf = isElevation
+    ? await encodeIndexedPngAsync(indices, ELEVATION_PLTE_CHUNK, ELEVATION_TRNS_CHUNK)
+    : await encodeIndexedPngAsync(indices, SLOPE_PLTE_CHUNK, SLOPE_TRNS_CHUNK);
+  setCachedPng(cacheKey, buf);
+  return buf;
 }
 
 function mercatorToLonLat(mx, my) {
@@ -341,7 +446,7 @@ function lonLatToMercator(lng, lat) {
  * Dựng đường viền GeoJSON (Polygon/MultiPolygon) cho tập pixel liền thông vừa click.
  */
 function traceComponentRings(pixelSet, meta, pxW, pxH) {
-  const { width } = meta;
+  const { width, height } = meta;
   const outgoing = new Map();
 
   const addEdge = (x1, y1, x2, y2) => {
@@ -357,11 +462,24 @@ function traceComponentRings(pixelSet, meta, pxW, pxH) {
   for (const idx of pixelSet) {
     const y = Math.floor(idx / width);
     const x = idx - y * width;
-    if (!pixelSet.has((y - 1) * width + x)) addEdge(x, y, x + 1, y);
-    if (!pixelSet.has(y * width + (x + 1))) addEdge(x + 1, y, x + 1, y + 1);
-    if (!pixelSet.has((y + 1) * width + x)) addEdge(x + 1, y + 1, x, y + 1);
-    if (!pixelSet.has(y * width + (x - 1))) addEdge(x, y + 1, x, y);
+    if (y === 0 || !pixelSet.has((y - 1) * width + x)) addEdge(x, y, x + 1, y);
+    if (x + 1 >= width || !pixelSet.has(y * width + (x + 1))) addEdge(x + 1, y, x + 1, y + 1);
+    if (y + 1 >= height || !pixelSet.has((y + 1) * width + x)) addEdge(x + 1, y + 1, x, y + 1);
+    if (x === 0 || !pixelSet.has(y * width + (x - 1))) addEdge(x, y + 1, x, y);
   }
+
+  const pointInRing = (pt, ring) => {
+    let inside = false;
+    const [px, py] = pt;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+      const [xi, yi] = ring[i];
+      const [xj, yj] = ring[j];
+      const intersects = ((yi > py) !== (yj > py))
+        && (px < ((xj - xi) * (py - yi)) / (yj - yi) + xi);
+      if (intersects) inside = !inside;
+    }
+    return inside;
+  };
 
   const rings = [];
   for (const [startKey, list] of outgoing.entries()) {
@@ -412,20 +530,36 @@ function traceComponentRings(pixelSet, meta, pxW, pxH) {
         const coords = simplified.map(([vx, vy]) =>
           mercatorToLonLat(meta.left + vx * pxW, meta.top - vy * pxH)
         );
-        // Tính diện tích có dấu theo lon/lat: >0 là vòng ngoài CCW, <0 là lỗ CW
+        // Do trục y ảnh đi xuống (lat = top - y*pxH), addEdge tạo vòng ngoài CW (signed < 0) và lỗ CCW (signed > 0).
+        // Đảo chiều đỉnh để tuân chuẩn RFC 7946: vòng ngoài CCW (signed > 0), lỗ CW (signed < 0).
         let signed = 0;
         for (let i = 0; i < coords.length - 1; i += 1) {
           signed += coords[i][0] * coords[i + 1][1] - coords[i + 1][0] * coords[i][1];
         }
-        rings.push({ coords, isHole: signed < 0 });
+        if (signed === 0) continue;
+        const isHole = signed > 0;
+        coords.reverse();
+        rings.push({ coords, isHole, area: Math.abs(signed) });
       }
     }
   }
 
-  const outers = rings.filter((r) => !r.isHole).map((r) => [r.coords]);
+  const outerEntries = rings
+    .filter((r) => !r.isHole)
+    .sort((a, b) => b.area - a.area);
+  const outers = outerEntries.map((r) => [r.coords]);
   if (outers.length === 0) return null;
   for (const r of rings) {
-    if (r.isHole) outers[0].push(r.coords);
+    if (!r.isHole) continue;
+    const probe = r.coords[0];
+    let targetIdx = 0;
+    for (let i = outerEntries.length - 1; i >= 0; i -= 1) {
+      if (pointInRing(probe, outerEntries[i].coords)) {
+        targetIdx = i;
+        break;
+      }
+    }
+    outers[targetIdx].push(r.coords);
   }
   return outers.length === 1
     ? { type: 'Polygon', coordinates: outers[0] }
@@ -435,12 +569,14 @@ function traceComponentRings(pixelSet, meta, pxW, pxH) {
 /**
  * Truy vấn thông tin khoảnh biến động (mất/bổ sung) tại tọa độ click bằng flood-fill trực tiếp trên lưới 15 m.
  */
-function inspectForestPatch(lng, lat, fromYear, toYear, show = 'all') {
+async function inspectForestPatch(lng, lat, fromYear, toYear, show = 'all') {
   if (fromYear >= toYear) {
     return { found: false };
   }
 
-  const { meta, grid, pxW, pxH, rowHa } = loadForestGrid();
+  const state = await loadForestGrid();
+  if (!state) return { found: false };
+  const { meta, grid, pxW, pxH, rowHa } = state;
   const [mx, my] = lonLatToMercator(lng, lat);
   const cx = Math.floor((mx - meta.left) / pxW);
   const cy = Math.floor((meta.top - my) / pxH);
@@ -536,9 +672,15 @@ function inspectForestPatch(lng, lat, fromYear, toYear, show = 'all') {
   };
 }
 
+function hasCachedTile(key) {
+  return pngCache.has(key);
+}
+
 module.exports = {
   EMPTY_PNG,
   encodeIndexedPng,
+  hasCachedTile,
+  traceComponentRings,
   renderForestRangeTile,
   renderTerrainClassTile,
   inspectForestPatch

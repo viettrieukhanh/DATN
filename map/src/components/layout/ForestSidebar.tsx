@@ -1,12 +1,11 @@
 import React from 'react';
 import { Trees, CalendarRange, X } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
+import { FOREST_YEARS } from '../../types/domain';
 import { CommuneSearch } from '../ui/CommuneSearch';
 
-const YEARS = [2019, 2020, 2021, 2022, 2023, 2024, 2025];
-
 /**
- * Sidebar phân hệ Giám sát & So sánh biến động lớp phủ rừng Sentinel-2 (2019–2025).
+ * Sidebar phân hệ Giám sát & So sánh biến động lớp phủ rừng Sentinel-2 (2017–2025).
  */
 export const ForestSidebar: React.FC = () => {
   const forestYearFrom = useAppStore((state) => state.forestYearFrom);
@@ -24,7 +23,7 @@ export const ForestSidebar: React.FC = () => {
     <aside className="w-full h-full bg-white border-b md:border-b-0 md:border-r border-[#d8e4e0] flex flex-col overflow-y-auto p-4 gap-4">
       <div>
         <p className="text-[11px] font-semibold uppercase tracking-wider text-[#0f766e] mb-1">
-          Giám sát lớp phủ rừng (2019–2025)
+          Giám sát lớp phủ rừng (2017–2025)
         </p>
         <p className="text-xs text-[#475e58]">
           Nguồn Esri – Impact Observatory Sentinel-2 (10 m, lớp <span className="font-mono">Trees</span>).
@@ -46,7 +45,7 @@ export const ForestSidebar: React.FC = () => {
               onChange={(e) => setForestYearRange(Number(e.target.value), forestYearTo)}
               className="h-8 px-2 rounded-lg border border-[#d8e4e0] bg-white text-[#0f241f]"
             >
-              {YEARS.map((y) => (
+              {FOREST_YEARS.map((y) => (
                 <option key={y} value={y}>{y}</option>
               ))}
             </select>
@@ -58,7 +57,7 @@ export const ForestSidebar: React.FC = () => {
               onChange={(e) => setForestYearRange(forestYearFrom, Number(e.target.value))}
               className="h-8 px-2 rounded-lg border border-[#d8e4e0] bg-white text-[#0f241f]"
             >
-              {YEARS.map((y) => (
+              {FOREST_YEARS.map((y) => (
                 <option key={y} value={y}>{y}</option>
               ))}
             </select>

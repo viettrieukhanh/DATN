@@ -86,6 +86,7 @@ interface AppState {
   proposals: ProposalRecord[];
   proposalHistory: ProposalHistoryRecord[];
   isLoadingProposals: boolean;
+  proposalsLoaded: boolean;
   selectedProposal: ProposalRecord | null;
   placeTableLayer: PlaceGroup | null;
   mapZoom: number;
@@ -108,7 +109,6 @@ interface AppState {
   fetchCommunes: () => Promise<void>;
   fetchDataStatus: () => Promise<void>;
   setModuleMode: (mode: ModuleMode) => void;
-  setUserRole: (role: UserRole) => void;
   toggleSidebar: () => void;
   setIsTerrain3D: (enabled: boolean) => void;
   setTerrainExaggeration: (value: number) => void;
@@ -194,6 +194,15 @@ function getInitialSelectedCommune(): string | null {
   return value || null;
 }
 
+function hasPreviewQueryParam(): boolean {
+  if (typeof window === 'undefined') return false;
+  const sp = new URLSearchParams(window.location.search);
+  if (sp.get('preview_batch')?.trim()) return true;
+  const rawKind = sp.get('proposal_kind')?.trim();
+  const rawId = Number(sp.get('proposal_id'));
+  return (rawKind === 'points' || rawKind === 'lines') && Number.isInteger(rawId) && rawId > 0;
+}
+
 /**
  * Zustand store trung tâm quản lý trạng thái phân hệ, vai trò, lớp bản đồ và dữ liệu xã.
  */
@@ -216,11 +225,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   coordJumpTarget: null,
   forestYearFrom: 2017,
   forestYearTo: 2025,
-  activePlaceGroups: DEFAULT_PLACE_GROUPS,
+  activePlaceGroups: hasPreviewQueryParam() ? [] : DEFAULT_PLACE_GROUPS,
   showMyProposals: false,
   proposals: [],
   proposalHistory: [],
   isLoadingProposals: false,
+  proposalsLoaded: false,
   selectedProposal: null,
   placeTableLayer: null,
   mapZoom: 8.5,
@@ -244,6 +254,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         headers: { Authorization: `Bearer ${token}` }
       });
       if (!response.ok) {
+        if (response.status !== 401 && response.status !== 403) {
+          return;
+        }
         const errPayload = (await response.json().catch(() => ({}))) as { code?: string; error?: string };
         const notice = errPayload.code === 'SESSION_REPLACED'
           || errPayload.code === 'SESSION_REVOKED'
@@ -261,6 +274,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           showMyProposals: false,
           proposals: [],
           proposalHistory: [],
+          proposalsLoaded: false,
           selectedProposal: null,
           placeTableLayer: null,
           proposalMode: 'none',
@@ -271,16 +285,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       const payload = (await response.json()) as { authenticated?: boolean; user?: AuthUser };
       if (payload.authenticated && payload.user) {
         saveStoredToken(token, payload.user.vai_tro);
+        const isPreview = hasPreviewQueryParam();
         const nextMode = payload.user.vai_tro === 'kiem_lam' ? 'forest' : 'places';
         const layerPreset = payload.user.vai_tro === 'dia_chinh' || payload.user.vai_tro === 'bien_tap' || payload.user.vai_tro === 'quan_ly'
           ? {
               moduleMode: 'places' as ModuleMode,
               ...getModuleLayerPreset('places'),
               baseMapKind: 'satellite' as BaseMapKind,
-              activePlaceGroups: ALL_PLACE_GROUPS,
+              ...(!isPreview ? { activePlaceGroups: ALL_PLACE_GROUPS } : {}),
               ...(payload.user.vai_tro !== 'dia_chinh' ? { showMyProposals: true } : {})
             }
-          : payload.user.vai_tro === 'kiem_lam'
+          : payload.user.vai_tro === 'kiem_lam' && !isPreview
             ? { moduleMode: nextMode as ModuleMode, ...getModuleLayerPreset(nextMode) }
             : {};
         set({ authToken: token, authUser: payload.user, userRole: payload.user.vai_tro, ...layerPreset });
@@ -318,6 +333,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       showMyProposals: user.vai_tro === 'bien_tap' || user.vai_tro === 'quan_ly',
       proposals: [],
       proposalHistory: [],
+      isLoadingProposals: false,
+      proposalsLoaded: false,
       selectedProposal: null,
       placeTableLayer: null,
       proposalMode: 'none',
@@ -349,6 +366,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       showMyProposals: false,
       proposals: [],
       proposalHistory: [],
+      isLoadingProposals: false,
+      proposalsLoaded: false,
       selectedProposal: null,
       placeTableLayer: null,
       proposalMode: 'none',
@@ -406,7 +425,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       proposalMode: moduleMode === 'places' ? state.proposalMode : 'none',
       selectedPlaceFeature: moduleMode === 'places' ? state.selectedPlaceFeature : null
     })),
-  setUserRole: (userRole) => set({ userRole }),
   toggleSidebar: () => set((state) => ({ isSidebarCollapsed: !state.isSidebarCollapsed })),
   setIsTerrain3D: (isTerrain3D) => set({ isTerrain3D }),
   setTerrainExaggeration: (terrainExaggeration) => set({ terrainExaggeration }),
@@ -503,11 +521,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     })),
   setSelectedProposal: (selectedProposal) => set({ selectedProposal }),
   fetchProposals: async () => {
-    const { authToken, userRole } = get();
+    const { authToken, userRole, isLoadingProposals } = get();
     if (!authToken || (userRole !== 'dia_chinh' && userRole !== 'bien_tap' && userRole !== 'quan_ly' && userRole !== 'quan_tri')) {
-      set({ proposals: [], proposalHistory: [], isLoadingProposals: false });
+      set({ proposals: [], proposalHistory: [], isLoadingProposals: false, proposalsLoaded: false });
       return;
     }
+    if (isLoadingProposals) return;
     set({ isLoadingProposals: true });
     try {
       const headers = { Authorization: `Bearer ${authToken}` };
@@ -516,9 +535,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         fetch(apiUrl('/api/proposals/lines'), { headers }),
         fetch(apiUrl('/api/proposals/history'), { headers })
       ]);
+      if (get().authToken !== authToken) return;
+      if (ptsRes.status === 401 || linesRes.status === 401 || histRes.status === 401) {
+        const failedRes = ptsRes.status === 401 ? ptsRes : (linesRes.status === 401 ? linesRes : histRes);
+        const errJson = (await failedRes.json().catch(() => ({}))) as { error?: string };
+        get().logout(false);
+        get().setSessionNotice(errJson.error || 'Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.');
+        return;
+      }
       const ptsJson = ptsRes.ok ? ((await ptsRes.json()) as { data?: Omit<ProposalRecord, 'kind'>[] }) : { data: [] };
       const linesJson = linesRes.ok ? ((await linesRes.json()) as { data?: Omit<ProposalRecord, 'kind'>[] }) : { data: [] };
       const histJson = histRes.ok ? ((await histRes.json()) as { data?: ProposalHistoryRecord[] }) : { data: [] };
+      if (get().authToken !== authToken) return;
       const merged: ProposalRecord[] = [
         ...(ptsJson.data || []).map((r) => ({ ...r, kind: 'points' as const })),
         ...(linesJson.data || []).map((r) => ({ ...r, kind: 'lines' as const }))
@@ -526,20 +554,23 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         proposals: merged,
         proposalHistory: Array.isArray(histJson.data) ? histJson.data : [],
-        isLoadingProposals: false
+        isLoadingProposals: false,
+        proposalsLoaded: true
       });
     } catch {
-      set({ isLoadingProposals: false });
+      if (get().authToken === authToken) {
+        set({ isLoadingProposals: false, proposalsLoaded: true });
+      }
     }
   },
   setPlaceTableLayer: (placeTableLayer) => set({ placeTableLayer }),
   setMapZoom: (mapZoom) => set({ mapZoom }),
 
   setProposalMode: (proposalMode) =>
-    set({
+    set((state) => ({
       proposalMode,
-      isPointInspectMode: proposalMode !== 'none' ? false : undefined
-    } as Partial<AppState>),
+      isPointInspectMode: proposalMode !== 'none' ? false : state.isPointInspectMode
+    })),
   setSelectedPlaceFeature: (selectedPlaceFeature) => set({ selectedPlaceFeature }),
   setFocusPlaceTarget: (focusPlaceTarget) =>
     set((state) => {

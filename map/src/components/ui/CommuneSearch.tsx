@@ -102,12 +102,18 @@ export const CommuneSearch: React.FC = () => {
             }))
         ].slice(0, 8);
 
-        setPlaceResults(merged);
+        if (!controller.signal.aborted) {
+          setPlaceResults(merged);
+        }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        setPlaceResults([]);
+        if (!controller.signal.aborted) {
+          setPlaceResults([]);
+        }
       } finally {
-        setIsSearchingPlaces(false);
+        if (!controller.signal.aborted) {
+          setIsSearchingPlaces(false);
+        }
       }
     }, 250);
 

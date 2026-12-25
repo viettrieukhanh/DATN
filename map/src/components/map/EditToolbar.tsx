@@ -413,14 +413,20 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      const others = splitResult.otherParts || [];
                       if (lineEditKind === 'cat_bo') {
+                        const kept = keepPart === 'A' ? splitResult.partA : splitResult.partB;
+                        const merged = [kept, ...others];
                         onConfirmLineTool(
-                          { type: 'LineString', coordinates: keepPart === 'A' ? splitResult.partA : splitResult.partB },
+                          merged.length === 1
+                            ? { type: 'LineString', coordinates: merged[0] }
+                            : { type: 'MultiLineString', coordinates: merged },
                           { kind: 'cat_bo' }
                         );
                       } else {
+                        const merged = [splitResult.partA, splitResult.partB, ...others];
                         onConfirmLineTool(
-                          { type: 'MultiLineString', coordinates: [splitResult.partA, splitResult.partB] },
+                          { type: 'MultiLineString', coordinates: merged },
                           { kind: 'tach', tenDoan2: tenDoan2.trim() || undefined }
                         );
                       }

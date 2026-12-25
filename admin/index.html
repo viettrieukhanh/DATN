@@ -6,25 +6,8 @@
   <meta name="theme-color" content="#0f766e" />
   <link rel="manifest" href="/admin/manifest.json" />
   <title>Phân hệ Quản trị &amp; Xử lý Địa danh — WebGIS Thái Nguyên</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            background: '#f4f8f7',
-            surface: '#ffffff',
-            surfaceSubtle: '#edf4f2',
-            surfaceHighlight: '#d8e4e0',
-            primary: '#0f766e',
-            lake: '#0284c7',
-            textPrimary: '#0f241f',
-            textSecondary: '#475e58'
-          }
-        }
-      }
-    };
-  </script>
+  <link rel="stylesheet" href="/admin/admin.css" />
+  <style>.hidden{display:none!important}</style>
 </head>
 <body class="bg-background text-textPrimary min-h-screen flex flex-col">
   <header class="bg-surface border-b border-surfaceHighlight">
@@ -94,7 +77,7 @@
       <!-- Nhắc lô bị Quản lý từ chối (chỉ bien_tap) -->
       <section id="rejected-batch-alert" class="hidden bg-red-50 border border-red-200 text-red-900 rounded-xl px-4 py-3 text-xs space-y-1.5"></section>
 
-      <!-- Giám sát Server trực tiếp (chỉ Quản trị viên — tối ưu cho Realme Neo7 / mobile PWA) -->
+      <!-- Giám sát Server trực tiếp (chỉ Quản trị viên) -->
       <section id="monitor-section" class="hidden bg-surface border border-surfaceHighlight rounded-xl p-4 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-surfaceHighlight pb-3">
           <div>
@@ -236,7 +219,7 @@
           <table class="w-full text-left border-collapse text-xs">
             <thead class="sticky top-0 bg-surface z-10 shadow-[0_1px_0_0_#d8e4e0]">
               <tr class="border-b border-surfaceHighlight text-textSecondary">
-                <th class="py-2 pr-2">#</th>
+                <th class="py-2 pr-2 w-14">STT</th>
                 <th class="py-2 pr-2">Bảng đích</th>
                 <th class="py-2 pr-2">Tên file</th>
                 <th class="py-2 pr-2">Số dòng (Cũ → Mới)</th>
@@ -289,11 +272,11 @@
             </select>
             <div id="export-menu-wrap" class="relative shrink-0">
               <button id="export-toggle-btn" type="button" aria-expanded="false" class="h-8 px-3 whitespace-nowrap rounded-lg bg-surfaceSubtle hover:bg-surfaceHighlight border border-surfaceHighlight text-xs font-medium inline-flex items-center gap-1">
-                <span>Xuất GeoJSON</span>
+                <span>Xuất dữ liệu</span>
                 <span class="text-[10px]">▾</span>
               </button>
-              <div id="export-popover" class="hidden absolute right-0 mt-1.5 w-72 rounded-xl border border-surfaceHighlight bg-surface shadow-lg p-3 z-30 space-y-2.5 text-xs">
-                <div class="font-semibold text-textPrimary">Xuất GeoJSON cho ArcGIS / QGIS</div>
+              <div id="export-popover" class="hidden absolute right-0 mt-1.5 w-80 rounded-xl border border-surfaceHighlight bg-surface shadow-lg p-3 z-30 space-y-2.5 text-xs">
+                <div class="font-semibold text-textPrimary">Xuất đề xuất cho ArcGIS / QGIS</div>
                 <div>
                   <label for="export-crs" class="block text-[11px] text-textSecondary mb-1">Hệ tọa độ đầu ra</label>
                   <select id="export-crs" class="w-full h-8 px-2 rounded-lg border border-surfaceHighlight bg-background text-xs">
@@ -308,8 +291,14 @@
                   <input id="export-accepted-only" type="checkbox" checked class="rounded border-surfaceHighlight accent-primary" />
                   <span>Chỉ xuất đề xuất <strong>Đã tiếp thu</strong></span>
                 </label>
+                <p class="text-[11px] text-textSecondary leading-snug">
+                  Gói SHP (.zip) gồm đủ .shp, .shx, .dbf, .prj, .cpg (UTF-8) — giải nén mở thẳng trên ArcGIS.
+                </p>
                 <div class="flex items-center gap-2">
-                  <button id="export-btn" type="button" class="flex-1 h-8 px-3 rounded-lg bg-primary text-white font-semibold hover:opacity-90">
+                  <button id="export-shp-btn" type="button" class="flex-1 h-8 px-2.5 rounded-lg bg-primary text-white font-semibold hover:opacity-90 disabled:opacity-50">
+                    Tải SHP (.zip)
+                  </button>
+                  <button id="export-btn" type="button" class="flex-1 h-8 px-2.5 rounded-lg border border-surfaceHighlight bg-background hover:bg-surfaceSubtle text-textPrimary font-semibold disabled:opacity-50">
                     Tải GeoJSON
                   </button>
                   <button id="export-close-btn" type="button" class="h-8 px-2.5 rounded-lg border border-surfaceHighlight bg-background hover:bg-surfaceSubtle text-textSecondary">
@@ -326,7 +315,7 @@
           <table class="w-full text-left border-collapse text-xs">
             <thead class="sticky top-0 bg-surface z-10 shadow-[0_1px_0_0_#d8e4e0]">
               <tr class="border-b border-surfaceHighlight text-textSecondary">
-                <th class="py-2 pr-2">#</th>
+                <th class="py-2 pr-2 w-14">STT</th>
                 <th class="py-2 pr-2">Lớp</th>
                 <th class="py-2 pr-2">Thao tác</th>
                 <th class="py-2 pr-2">Tên địa danh / ID gốc</th>
@@ -398,7 +387,7 @@
           <table class="w-full text-left border-collapse text-xs">
             <thead class="sticky top-0 bg-surface z-10 shadow-[0_1px_0_0_#d8e4e0]">
               <tr class="border-b border-surfaceHighlight text-textSecondary">
-                <th class="py-2 pr-2">#</th>
+                <th class="py-2 pr-2 w-12">STT</th>
                 <th class="py-2 pr-2">Username</th>
                 <th class="py-2 pr-2">Họ tên</th>
                 <th class="py-2 pr-2">Vai trò</th>
@@ -414,6 +403,76 @@
     </div>
   </main>
 
+  <!-- Modal cập nhật thông tin tài khoản (chỉ quan_tri) -->
+  <div id="edit-user-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-surface border border-surfaceHighlight rounded-2xl shadow-2xl p-5 space-y-4 text-xs">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-bold text-textPrimary">Cập nhật tài khoản</h3>
+          <p id="edit-user-subtitle" class="text-[11px] text-textSecondary font-mono mt-0.5">—</p>
+        </div>
+        <button id="edit-user-close-btn" type="button" aria-label="Đóng" class="px-2 py-1 rounded hover:bg-surfaceSubtle text-textSecondary text-sm leading-none">×</button>
+      </div>
+      <form id="edit-user-form" class="space-y-3">
+        <input id="edit-user-id" type="hidden" />
+        <div>
+          <label for="edit-user-fullname" class="block font-medium text-textSecondary mb-1">Họ tên</label>
+          <input id="edit-user-fullname" type="text" required maxlength="120"
+            class="w-full h-9 px-3 rounded-lg border border-surfaceHighlight bg-background focus:outline-none focus:border-primary" />
+        </div>
+        <div>
+          <label for="edit-user-role" class="block font-medium text-textSecondary mb-1">Vai trò</label>
+          <select id="edit-user-role" class="w-full h-9 px-2.5 rounded-lg border border-surfaceHighlight bg-background focus:outline-none focus:border-primary disabled:opacity-60">
+            <option value="dia_chinh">Địa chính</option>
+            <option value="bien_tap">Xử lý địa danh (ArcGIS)</option>
+            <option value="quan_ly">Cán bộ quản lý (Phê duyệt)</option>
+            <option value="kiem_lam">Kiểm lâm</option>
+            <option value="giao_vien">Chỉ xem</option>
+            <option value="quan_tri">Quản trị</option>
+          </select>
+          <p id="edit-user-role-note" class="mt-1 text-[11px] text-textSecondary"></p>
+        </div>
+        <p id="edit-user-err" class="hidden text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5"></p>
+        <div class="flex justify-end gap-2 pt-1">
+          <button id="edit-user-cancel-btn" type="button" class="h-9 px-3 rounded-lg border border-surfaceHighlight bg-background hover:bg-surfaceSubtle text-textSecondary font-medium">
+            Hủy
+          </button>
+          <button id="edit-user-save-btn" type="submit" class="h-9 px-4 rounded-lg bg-primary text-white font-semibold hover:opacity-90">
+            Lưu thay đổi
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal xác nhận / nhập liệu / thông báo dùng chung (thay alert/confirm/prompt mặc định) -->
+  <div id="app-dialog-modal" class="hidden fixed inset-0 z-[60] bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="app-dialog-title">
+    <div id="app-dialog-card" class="w-full max-w-md bg-surface border border-surfaceHighlight rounded-2xl shadow-2xl p-5 space-y-3.5 text-xs">
+      <div class="flex items-start justify-between gap-3">
+        <div class="flex items-center gap-2">
+          <span id="app-dialog-dot" class="w-2.5 h-2.5 rounded-full bg-primary shrink-0"></span>
+          <h3 id="app-dialog-title" class="text-sm font-bold text-textPrimary">Xác nhận</h3>
+        </div>
+        <button id="app-dialog-close-btn" type="button" aria-label="Đóng" class="px-2 py-0.5 rounded hover:bg-surfaceSubtle text-textSecondary text-base leading-none">×</button>
+      </div>
+      <p id="app-dialog-message" class="text-textPrimary leading-relaxed whitespace-pre-line"></p>
+      <div id="app-dialog-input-wrap" class="hidden space-y-1">
+        <label id="app-dialog-input-label" for="app-dialog-input" class="block font-medium text-textSecondary"></label>
+        <input id="app-dialog-input" type="text" class="w-full h-9 px-3 rounded-lg border border-surfaceHighlight bg-background focus:outline-none focus:border-primary" />
+        <textarea id="app-dialog-textarea" rows="3" class="hidden w-full px-3 py-2 rounded-lg border border-surfaceHighlight bg-background focus:outline-none focus:border-primary resize-none"></textarea>
+      </div>
+      <p id="app-dialog-err" class="hidden text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5"></p>
+      <div class="flex justify-end gap-2 pt-1">
+        <button id="app-dialog-cancel-btn" type="button" class="h-9 px-3.5 rounded-lg border border-surfaceHighlight bg-background hover:bg-surfaceSubtle text-textSecondary font-medium">
+          Hủy
+        </button>
+        <button id="app-dialog-ok-btn" type="button" class="h-9 px-4 rounded-lg bg-primary hover:opacity-90 text-white font-semibold">
+          Xác nhận
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Cảnh báo khi tài khoản bị đăng nhập từ nơi khác hoặc bị ngắt phiên -->
   <div id="session-alert-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4">
     <div class="w-full max-w-md bg-surface border-2 border-amber-400 rounded-2xl shadow-2xl p-5 space-y-3 text-xs">
@@ -427,1268 +486,6 @@
     </div>
   </div>
 
-  <script>
-    const TOKEN_KEY = 'webgis_auth_token';
-    const TABLE_LABELS = {
-      dan_cu: 'Dân cư', hanh_chinh: 'Hành chính', kx_diem: 'KT-XH (Điểm)',
-      sv_diem: 'Sơn văn', tv_diem: 'Thủy văn (Điểm)', kx_tuyen: 'KT-XH/GT (Tuyến)', tv_tuyen: 'Thủy văn (Tuyến)'
-    };
-    const POINT_TABLE_OPTIONS = ['dan_cu', 'hanh_chinh', 'kx_diem', 'sv_diem', 'tv_diem'];
-    const LINE_TABLE_OPTIONS = ['kx_tuyen', 'tv_tuyen'];
-    const ROLE_LABELS = {
-      dia_chinh: 'Địa chính', bien_tap: 'Xử lý địa danh', quan_ly: 'Cán bộ quản lý',
-      kiem_lam: 'Kiểm lâm', quan_tri: 'Quản trị viên', giao_vien: 'Chỉ xem'
-    };
-    const STATUS_META = {
-      cho_xu_ly: { label: 'Chờ xử lý', cls: 'bg-amber-100 text-amber-800' },
-      dang_xu_ly: { label: 'Đã tiếp thu', cls: 'bg-sky-100 text-sky-800' },
-      da_xu_ly: { label: 'Đã xử lý', cls: 'bg-emerald-100 text-emerald-800' },
-      cho_duyet: { label: 'Chờ duyệt', cls: 'bg-amber-100 text-amber-800' },
-      da_duyet: { label: 'Đã duyệt', cls: 'bg-emerald-100 text-emerald-800' },
-      tu_choi: { label: 'Từ chối', cls: 'bg-red-100 text-red-800' }
-    };
-    const ACTION_LABELS = { them: 'Thêm mới', sua: 'Chỉnh sửa', xoa: 'Xóa' };
-
-    function isPersistentRole(role) {
-      return role === 'quan_tri' || role === 'quan_ly';
-    }
-    function saveAuthToken(token, role) {
-      try {
-        if (isPersistentRole(role)) {
-          sessionStorage.removeItem(TOKEN_KEY);
-          localStorage.setItem(TOKEN_KEY, token);
-        } else {
-          localStorage.removeItem(TOKEN_KEY);
-          sessionStorage.setItem(TOKEN_KEY, token);
-        }
-      } catch {}
-    }
-    function clearAuthToken() {
-      try {
-        sessionStorage.removeItem(TOKEN_KEY);
-        localStorage.removeItem(TOKEN_KEY);
-      } catch {}
-    }
-    let authToken = sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY) || '';
-    let currentUser = null;
-    let activeTab = 'points';
-    let rawUploadedGeoJson = null;
-    let currentGeoJson = null;
-    let currentFileName = '';
-    let lastInspectResult = null;
-    const PAGE_SIZE = 10;
-    let lastPoints = [];
-    let lastLines = [];
-    let lastHistory = [];
-    let lastBatches = [];
-    let lastUsers = [];
-    let batchPage = 1;
-    let proposalPage = 1;
-    let userPage = 1;
-
-    const loginSection = document.getElementById('login-section');
-    const portalContent = document.getElementById('portal-content');
-    const logoutBtn = document.getElementById('logout-btn');
-    const usersSection = document.getElementById('users-section');
-    const importSection = document.getElementById('import-section');
-    const dbStatusSection = document.getElementById('db-status-section');
-    const monitorSection = document.getElementById('monitor-section');
-    let monitorTimer = null;
-    let sessionStreamController = null;
-    let sessionReconnectTimer = null;
-    const importTableEl = document.getElementById('import-table');
-    const importFileEl = document.getElementById('import-file');
-    const importNoteEl = document.getElementById('import-note');
-    const importReport = document.getElementById('import-report');
-    const filterStatusEl = document.getElementById('filter-status');
-    const exportCrsEl = document.getElementById('export-crs');
-
-    function esc(val) {
-      return String(val ?? '')
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-    }
-
-    function fmtDateTime(val) {
-      if (!val) return '—';
-      const d = new Date(val);
-      if (Number.isNaN(d.getTime())) return '—';
-      return d.toLocaleString('vi-VN', {
-        hour: '2-digit',
-        minute: '2-digit',
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric'
-      });
-    }
-
-    function authHeaders(extra = {}) {
-      return { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}`, ...extra };
-    }
-
-    function showPortal(user) {
-      currentUser = user;
-      loginSection.classList.add('hidden');
-      portalContent.classList.remove('hidden');
-      portalContent.classList.add('flex', 'flex-col', 'gap-6');
-      logoutBtn.classList.remove('hidden');
-
-      const isAdmin = user.vai_tro === 'quan_tri';
-      const isManager = user.vai_tro === 'quan_ly';
-      const isEditor = !isAdmin && !isManager;
-      document.title = isAdmin
-        ? 'Phân hệ Quản trị Hệ thống — WebGIS Thái Nguyên'
-        : isManager
-          ? 'Phân hệ Phê duyệt Dữ liệu — WebGIS Thái Nguyên'
-          : 'Phân hệ Xử lý Địa danh — WebGIS Thái Nguyên';
-      document.getElementById('portal-eyebrow').textContent = isAdmin
-        ? 'Phân hệ Quản trị Hệ thống'
-        : isManager
-          ? 'Phân hệ Cán bộ Quản lý'
-          : 'Phân hệ Xử lý Địa danh (GIS)';
-      document.getElementById('portal-title').textContent = isAdmin
-        ? 'Giám sát Server, CSDL & Tài khoản'
-        : isManager
-          ? 'Đối chiếu & Phê duyệt Cập nhật CSDL'
-          : 'Yêu cầu Địa danh & Chuẩn hóa GeoJSON';
-      const expectedPath = isAdmin ? '/admin/' : isManager ? '/phe-duyet/' : '/xu-ly/';
-      if (location.pathname !== expectedPath) {
-        window.history.replaceState({}, '', expectedPath + location.search);
-      }
-      document.getElementById('user-greeting').textContent = `${user.ho_ten} (${user.username})`;
-      document.getElementById('user-role-desc').textContent = isAdmin
-        ? 'Quyền: Quản trị viên — Quản lý tài khoản cán bộ, giám sát hệ thống và hiện trạng CSDL.'
-        : isManager
-          ? 'Quyền: Cán bộ quản lý — Đối chiếu 2 lớp trên bản đồ và phê duyệt / từ chối lô GeoJSON cập nhật CSDL gốc.'
-          : 'Quyền: Biên tập / Xử lý địa danh — Xem trước đề xuất địa chính (Tiếp thu / Từ chối), xuất và nộp lô GeoJSON.';
-      document.getElementById('import-hint-text').textContent = isAdmin
-        ? 'Bạn có thể kiểm tra hệ tọa độ hoặc thay thế trực tiếp bảng gốc.'
-        : 'Sau khi file đạt chuẩn EPSG:4326, bấm "Nộp lô chờ duyệt" để Cán bộ quản lý xem xét.';
-      importSection.classList.toggle('hidden', isManager);
-      dbStatusSection.classList.toggle('hidden', !isAdmin);
-      usersSection.classList.toggle('hidden', !isAdmin);
-      monitorSection.classList.toggle('hidden', !isAdmin);
-
-      const sessionSec = document.getElementById('session-section');
-      const alertSec = document.getElementById('rejected-batch-alert');
-      const batchesSec = document.getElementById('batches-section');
-      const proposalsSec = document.getElementById('proposals-section');
-      if (isEditor) {
-        if (sessionSec) sessionSec.style.order = '1';
-        if (alertSec) alertSec.style.order = '2';
-        if (proposalsSec) proposalsSec.style.order = '3';
-        importSection.style.order = '4';
-        if (batchesSec) batchesSec.style.order = '5';
-      } else {
-        [sessionSec, alertSec, proposalsSec, importSection, batchesSec].forEach((el) => {
-          if (el) el.style.order = '';
-        });
-        if (alertSec) alertSec.classList.add('hidden');
-      }
-      if (isAdmin) startMonitorPolling();
-      startSessionStream();
-      loadAll();
-    }
-
-    function startMonitorPolling() {
-      if (monitorTimer) clearInterval(monitorTimer);
-      monitorTimer = setInterval(() => {
-        if (!document.hidden && currentUser?.vai_tro === 'quan_tri') {
-          refreshMonitorOnly();
-        }
-      }, 5000);
-    }
-
-    function stopPortalTimers() {
-      if (monitorTimer) { clearInterval(monitorTimer); monitorTimer = null; }
-      if (sessionReconnectTimer) { clearTimeout(sessionReconnectTimer); sessionReconnectTimer = null; }
-      if (sessionStreamController) { sessionStreamController.abort(); sessionStreamController = null; }
-    }
-
-    function handleSessionEnded(msg) {
-      clearAuthToken();
-      authToken = '';
-      currentUser = null;
-      stopPortalTimers();
-      document.getElementById('session-alert-msg').textContent =
-        msg || 'Cảnh báo: Tài khoản của bạn vừa được đăng nhập từ thiết bị hoặc trình duyệt khác. Phiên làm việc tại đây đã kết thúc.';
-      document.getElementById('session-alert-modal').classList.remove('hidden');
-    }
-
-    async function startSessionStream() {
-      if (!authToken || !currentUser) return;
-      if (sessionReconnectTimer) { clearTimeout(sessionReconnectTimer); sessionReconnectTimer = null; }
-      if (sessionStreamController) sessionStreamController.abort();
-      const ctrl = new AbortController();
-      sessionStreamController = ctrl;
-      try {
-        const res = await fetch('/api/auth/session-events', {
-          headers: { Authorization: `Bearer ${authToken}` },
-          signal: ctrl.signal
-        });
-        if (res.status === 401) {
-          const data = await res.json().catch(() => ({}));
-          return handleSessionEnded(data.error);
-        }
-        if (!res.ok || !res.body) throw new Error('stream_unavailable');
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        while (currentUser && !ctrl.signal.aborted) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split(/\r?\n\r?\n/);
-          buffer = frames.pop() || '';
-          for (const frame of frames) {
-            if (!frame.includes('event: session_ended')) continue;
-            const dataLine = frame.split(/\r?\n/).find((l) => l.startsWith('data:'));
-            if (dataLine) {
-              try {
-                const parsed = JSON.parse(dataLine.slice(5).trim());
-                return handleSessionEnded(parsed.message);
-              } catch {
-                return handleSessionEnded();
-              }
-            }
-            return handleSessionEnded();
-          }
-        }
-      } catch {
-        // Bỏ qua lỗi mạng tạm thời
-      }
-      if (currentUser && authToken && !ctrl.signal.aborted) {
-        sessionReconnectTimer = setTimeout(startSessionStream, 5000);
-      }
-    }
-
-    document.getElementById('session-alert-ok-btn').addEventListener('click', () => {
-      window.location.href = getMapHomeUrl();
-    });
-
-    function showLogin(msg) {
-      currentUser = null;
-      stopPortalTimers();
-      loginSection.classList.remove('hidden');
-      portalContent.classList.add('hidden');
-      portalContent.classList.remove('flex', 'flex-col', 'gap-6');
-      logoutBtn.classList.add('hidden');
-      const errEl = document.getElementById('login-err');
-      if (msg) {
-        errEl.textContent = msg;
-        errEl.classList.remove('hidden');
-      } else {
-        errEl.classList.add('hidden');
-      }
-    }
-
-    async function checkSession() {
-      if (!authToken) return showLogin('');
-      try {
-        const res = await fetch('/api/auth/me', { headers: { Authorization: `Bearer ${authToken}` } });
-        if (!res.ok) {
-          clearAuthToken();
-          authToken = '';
-          return showLogin('');
-        }
-        const data = await res.json();
-        if (data.user && (data.user.vai_tro === 'quan_tri' || data.user.vai_tro === 'quan_ly' || data.user.vai_tro === 'bien_tap')) {
-          saveAuthToken(authToken, data.user.vai_tro);
-          return showPortal(data.user);
-        }
-        return showLogin('Tài khoản hiện tại không có quyền vào cổng Xử lý GIS / Quản lý / Quản trị.');
-      } catch {
-        return showLogin('Không kết nối được tới máy chủ API.');
-      }
-    }
-
-    const forceLoginBox = document.getElementById('force-login-box');
-    const loginSubmitBtn = document.getElementById('login-submit-btn');
-
-    function setForceLoginVisible(visible) {
-      forceLoginBox.classList.toggle('hidden', !visible);
-      loginSubmitBtn.classList.toggle('hidden', visible);
-    }
-
-    async function submitPortalLogin(force = false) {
-      const username = document.getElementById('login-username').value.trim();
-      const password = document.getElementById('login-password').value;
-      try {
-        const res = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username, password, force })
-        });
-        const data = await res.json();
-        if (res.status === 409 && data.code === 'SESSION_ACTIVE') {
-          setForceLoginVisible(true);
-          return showLogin(data.error || 'Tài khoản này đang được sử dụng ở nơi khác.');
-        }
-        if (!res.ok || !data.token) {
-          setForceLoginVisible(false);
-          return showLogin(data.error || 'Đăng nhập thất bại.');
-        }
-        if (data.user.vai_tro !== 'quan_tri' && data.user.vai_tro !== 'quan_ly' && data.user.vai_tro !== 'bien_tap') {
-          setForceLoginVisible(false);
-          return showLogin('Chỉ tài khoản Biên tập, Cán bộ quản lý hoặc Quản trị viên mới được phép truy cập trang này.');
-        }
-        setForceLoginVisible(false);
-        authToken = data.token;
-        saveAuthToken(authToken, data.user.vai_tro);
-        document.getElementById('login-password').value = '';
-        showPortal(data.user);
-      } catch {
-        showLogin('Lỗi kết nối máy chủ.');
-      }
-    }
-
-    document.getElementById('login-form').addEventListener('submit', (e) => {
-      e.preventDefault();
-      submitPortalLogin(false);
-    });
-    document.getElementById('force-login-btn').addEventListener('click', () => submitPortalLogin(true));
-    document.getElementById('force-cancel-btn').addEventListener('click', () => {
-      setForceLoginVisible(false);
-      showLogin('');
-    });
-    document.getElementById('login-username').addEventListener('input', () => setForceLoginVisible(false));
-    document.getElementById('login-password').addEventListener('input', () => setForceLoginVisible(false));
-
-    logoutBtn.addEventListener('click', async () => {
-      const tokenToRevoke = authToken;
-      clearAuthToken();
-      authToken = '';
-      stopPortalTimers();
-      if (tokenToRevoke) {
-        try {
-          await fetch('/api/auth/logout', {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${tokenToRevoke}` },
-            keepalive: true
-          });
-        } catch {
-          // Bỏ qua lỗi mạng khi đăng xuất
-        }
-      }
-      window.location.href = getMapHomeUrl();
-    });
-
-    function getMapHomeUrl() {
-      return location.port === '3001' ? 'http://localhost:5173/' : '/';
-    }
-
-    function paginateList(items, page, size = PAGE_SIZE) {
-      const totalPages = Math.max(1, Math.ceil(items.length / size));
-      const safePage = Math.min(Math.max(1, page), totalPages);
-      const start = (safePage - 1) * size;
-      return { page: safePage, totalPages, slice: items.slice(start, start + size) };
-    }
-
-    function renderPagination(elId, total, page, size, onChange) {
-      const el = document.getElementById(elId);
-      if (!el) return;
-      if (total <= size) {
-        el.innerHTML = total > 0 ? `<span>Hiển thị ${total} / ${total} bản ghi</span>` : '';
-        return;
-      }
-      const totalPages = Math.max(1, Math.ceil(total / size));
-      const from = (page - 1) * size + 1;
-      const to = Math.min(page * size, total);
-      el.innerHTML = `
-        <span>Hiển thị ${from}–${to} / ${total} bản ghi (Trang ${page}/${totalPages})</span>
-        <div class="inline-flex items-center gap-1.5">
-          <button type="button" data-pg="${page - 1}" ${page <= 1 ? 'disabled' : ''} class="px-2.5 py-1 rounded border border-surfaceHighlight bg-background hover:bg-surfaceSubtle disabled:opacity-40">Trước</button>
-          <button type="button" data-pg="${page + 1}" ${page >= totalPages ? 'disabled' : ''} class="px-2.5 py-1 rounded border border-surfaceHighlight bg-background hover:bg-surfaceSubtle disabled:opacity-40">Sau</button>
-        </div>
-      `;
-      el.querySelectorAll('[data-pg]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const next = Number(btn.dataset.pg);
-          if (next >= 1 && next <= totalPages) onChange(next);
-        });
-      });
-    }
-
-    async function loadAll() {
-      const statusQ = filterStatusEl.value ? `?trang_thai=${encodeURIComponent(filterStatusEl.value)}` : '';
-      try {
-        const reqs = [
-          fetch(`/api/proposals/points${statusQ}`, { headers: { Authorization: `Bearer ${authToken}` } }),
-          fetch(`/api/proposals/lines${statusQ}`, { headers: { Authorization: `Bearer ${authToken}` } }),
-          fetch('/api/proposals/history', { headers: { Authorization: `Bearer ${authToken}` } }),
-          fetch('/api/admin/import/batches', { headers: { Authorization: `Bearer ${authToken}` } })
-        ];
-        if (currentUser?.vai_tro === 'quan_tri') {
-          reqs.push(fetch('/api/system/data-status', { headers: { Authorization: `Bearer ${authToken}` } }));
-          reqs.push(fetch('/api/admin/users', { headers: { Authorization: `Bearer ${authToken}` } }));
-          reqs.push(fetch('/api/admin/server-status', { headers: { Authorization: `Bearer ${authToken}` } }));
-        }
-        const [ptsRes, linesRes, histRes, batchRes, sysRes, userRes, monRes] = await Promise.all(reqs);
-        if (sysRes) {
-          const sys = await sysRes.json();
-          document.getElementById('db-name').textContent = sys.database || 'DATN_TN';
-          document.getElementById('tables-grid').innerHTML = Object.entries(sys.tables || {}).map(([name, info]) => `
-          <div class="p-2.5 rounded-lg border border-surfaceHighlight bg-background flex items-center justify-between gap-2">
-            <span class="font-mono font-medium truncate">${esc(name)}</span>
-            <span class="px-2 py-0.5 rounded text-[11px] font-medium shrink-0 ${info.ready ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
-              ${info.ready ? Number(info.count).toLocaleString('vi-VN') + ' dòng' : 'Chờ dữ liệu'}
-            </span>
-          </div>
-        `).join('');
-        }
-
-        const pts = await ptsRes.json();
-        const lines = await linesRes.json();
-        const hist = await histRes.json();
-        lastPoints = pts.ready && Array.isArray(pts.data) ? pts.data : [];
-        lastLines = lines.ready && Array.isArray(lines.data) ? lines.data : [];
-        lastHistory = hist.ready && Array.isArray(hist.data) ? hist.data : [];
-        document.getElementById('point-count').textContent = lastPoints.length;
-        document.getElementById('line-count').textContent = lastLines.length;
-        document.getElementById('history-count').textContent = lastHistory.length;
-        renderProposals();
-
-        const batches = await batchRes.json();
-        lastBatches = batches.ready && Array.isArray(batches.data) ? batches.data : [];
-        renderBatches(lastBatches);
-        renderRejectedBatchAlert();
-
-        if (userRes) {
-          const users = await userRes.json();
-          lastUsers = users.ready && Array.isArray(users.data) ? users.data : [];
-          renderUsers(lastUsers);
-        }
-        if (monRes && monRes.ok) {
-          renderMonitor(await monRes.json());
-        }
-      } catch (err) {
-        console.error(err);
-      }
-    }
-
-    function fmtUptime(sec) {
-      const s = Math.max(0, Number(sec || 0));
-      const d = Math.floor(s / 86400);
-      const h = Math.floor((s % 86400) / 3600);
-      const m = Math.floor((s % 3600) / 60);
-      return d > 0 ? `${d}n ${h}g ${m}p` : h > 0 ? `${h}g ${m}p` : `${m}p ${s % 60}s`;
-    }
-
-    const MONITOR_ROLE_META = {
-      quan_tri: { label: 'Quản trị', cls: 'bg-teal-100 text-teal-800' },
-      bien_tap: { label: 'Xử lý GIS', cls: 'bg-sky-100 text-sky-800' },
-      dia_chinh: { label: 'Địa chính', cls: 'bg-emerald-100 text-emerald-800' },
-      kiem_lam: { label: 'Kiểm lâm', cls: 'bg-amber-100 text-amber-800' },
-      giao_vien: { label: 'Chỉ xem', cls: 'bg-slate-100 text-slate-700' }
-    };
-
-    function renderMonitor(snap) {
-      const metaEl = document.getElementById('monitor-meta');
-      metaEl.textContent = `${snap.hostname || 'server'} · ${snap.platform || ''} · Node ${snap.node_version || ''} · CPU load ${snap.cpu?.load_1m ?? 0}`;
-
-      const kpis = [
-        { label: 'Uptime server', value: fmtUptime(snap.uptime_sec), sub: `Khởi động ${snap.started_at ? new Date(snap.started_at).toLocaleTimeString('vi-VN') : '—'}` },
-        { label: 'RAM hệ thống', value: `${snap.memory?.sys_used_pct ?? 0}%`, sub: `${snap.memory?.sys_used_mb ?? 0} / ${snap.memory?.sys_total_mb ?? 0} MB · Node ${snap.memory?.rss_mb ?? 0} MB` },
-        {
-          label: 'Đang dùng (5p qua)',
-          value: `${snap.traffic?.logged_in_5m ?? 0} TK · ${snap.traffic?.guests_5m ?? 0} khách`,
-          sub: `1h qua: ${snap.traffic?.logged_in_1h ?? 0} TK · ${snap.traffic?.guests_1h ?? 0} khách · ${Number(snap.traffic?.total_requests ?? 0).toLocaleString('vi-VN')} req`
-        },
-        { label: 'PostgreSQL', value: snap.database?.connected ? `${snap.database.total_connections} kết nối` : 'Mất kết nối', sub: snap.database?.connected ? `${snap.database.active_queries} truy vấn đang chạy` : 'Kiểm tra dịch vụ DB' }
-      ];
-      document.getElementById('monitor-kpis').innerHTML = kpis.map((k) => `
-        <div class="p-3 rounded-lg border border-surfaceHighlight bg-background">
-          <div class="text-[11px] text-textSecondary">${esc(k.label)}</div>
-          <div class="text-base font-bold text-textPrimary tabular-nums mt-0.5">${esc(k.value)}</div>
-          <div class="text-[10.5px] text-textSecondary truncate mt-0.5">${esc(k.sub)}</div>
-        </div>
-      `).join('');
-
-      const clients = Array.isArray(snap.recent_clients) ? snap.recent_clients : [];
-      document.getElementById('monitor-clients').innerHTML = clients.length === 0
-        ? '<tr><td colspan="3" class="py-4 text-center text-textSecondary">Chưa có kết nối nào trong 1 giờ qua.</td></tr>'
-        : clients.map((c) => {
-          const isGuest = Boolean(c.is_guest || !c.user);
-          const roleBadge = isGuest
-            ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700">Khách</span>'
-            : `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${(MONITOR_ROLE_META[c.vai_tro] || MONITOR_ROLE_META.giao_vien).cls}">${esc((MONITOR_ROLE_META[c.vai_tro] || MONITOR_ROLE_META.giao_vien).label)}</span>`;
-          const dot = c.online_5m
-            ? '<span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1" title="Hoạt động trong 5 phút qua"></span>'
-            : '<span class="inline-block w-1.5 h-1.5 rounded-full bg-slate-300 mr-1" title="Gần đây (5–60 phút)"></span>';
-          const title = isGuest
-            ? `<span class="font-mono font-medium">${esc(c.ip)}</span>`
-            : `<span class="font-semibold">${esc(c.ho_ten || c.user)}</span> <span class="font-mono text-[10.5px] text-textSecondary">@${esc(c.user)}</span>`;
-          return `
-            <tr>
-              <td class="py-2 px-2.5">
-                <div class="flex flex-wrap items-center gap-1.5 text-[11px]">${dot}${title}${roleBadge}</div>
-                <div class="text-[10.5px] text-textSecondary truncate max-w-[230px]">${isGuest ? '' : `${esc(c.ip)} · `}${esc(c.last_path || '')}</div>
-              </td>
-              <td class="py-2 px-2 text-right font-mono tabular-nums">${esc(c.requests_1h)}</td>
-              <td class="py-2 px-2.5 text-right text-[11px] text-textSecondary whitespace-nowrap">${new Date(c.last_seen).toLocaleTimeString('vi-VN')}</td>
-            </tr>
-          `;
-        }).join('');
-
-      const reqs = Array.isArray(snap.recent_requests) ? snap.recent_requests : [];
-      document.getElementById('monitor-requests').innerHTML = reqs.length === 0
-        ? '<tr><td colspan="3" class="py-4 text-center text-textSecondary">Chưa có request API mới.</td></tr>'
-        : reqs.map((r) => {
-          const stCls = r.status >= 500 ? 'bg-red-100 text-red-800' : r.status >= 400 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800';
-          const actor = r.user ? `${esc(r.ho_ten || r.user)} (@${esc(r.user)})` : `Khách · ${esc(r.ip)}`;
-          return `
-            <tr>
-              <td class="py-1.5 px-2.5">
-                <div class="font-mono text-[11px] truncate max-w-[240px]"><strong>${esc(r.method)}</strong> ${esc(r.path)}</div>
-                <div class="text-[10px] text-textSecondary">${new Date(r.time).toLocaleTimeString('vi-VN')} · ${actor}</div>
-              </td>
-              <td class="py-1.5 px-2 text-right"><span class="px-1.5 py-0.5 rounded font-mono text-[10.5px] ${stCls}">${esc(r.status)}</span></td>
-              <td class="py-1.5 px-2.5 text-right font-mono text-[11px] text-textSecondary tabular-nums">${esc(r.ms)}</td>
-            </tr>
-          `;
-        }).join('');
-    }
-
-    async function refreshMonitorOnly() {
-      if (!authToken || currentUser?.vai_tro !== 'quan_tri') return;
-      try {
-        const res = await fetch('/api/admin/server-status', { headers: { Authorization: `Bearer ${authToken}` } });
-        if (res.ok) renderMonitor(await res.json());
-      } catch {
-        // Bỏ qua lỗi mạng tạm thời khi tự làm mới
-      }
-    }
-
-    function showBatchNotice(msg, isError = false) {
-      const el = document.getElementById('batch-notice');
-      if (!el) return;
-      if (!msg) { el.classList.add('hidden'); return; }
-      el.textContent = msg;
-      el.className = isError
-        ? 'rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 font-medium'
-        : 'rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 font-medium';
-    }
-
-    function countAcceptedProposals(sourceTable) {
-      if (!sourceTable) return 0;
-      return [...lastPoints, ...lastLines].filter(
-        (r) => r.source_table === sourceTable && r.trang_thai === 'dang_xu_ly'
-      ).length;
-    }
-
-    function renderRejectedBatchAlert() {
-      const box = document.getElementById('rejected-batch-alert');
-      if (!box) return;
-      if (currentUser?.vai_tro !== 'bien_tap') {
-        box.classList.add('hidden');
-        box.innerHTML = '';
-        return;
-      }
-      const latestByTable = new Map();
-      for (const b of lastBatches) {
-        if (!latestByTable.has(b.source_table)) {
-          latestByTable.set(b.source_table, b);
-        }
-      }
-      const rejectedLatest = [...latestByTable.values()].filter((b) => b.trang_thai === 'tu_choi');
-      if (rejectedLatest.length === 0) {
-        box.classList.add('hidden');
-        box.innerHTML = '';
-        return;
-      }
-      box.classList.remove('hidden');
-      box.innerHTML = `
-        <div class="font-semibold">Cần xử lý lại — Lô bị Quản lý từ chối:</div>
-        <ul class="list-disc pl-4 space-y-0.5">
-          ${rejectedLatest.map((b) => {
-            const accepted = countAcceptedProposals(b.source_table);
-            const tblLabel = TABLE_LABELS[b.source_table] || b.source_table;
-            const reason = b.ly_do_tu_choi ? `"${esc(b.ly_do_tu_choi)}"` : 'Không có lý do';
-            return `<li><strong>Lô #${esc(b.id)} (${esc(tblLabel)})</strong>: ${reason} — các đề xuất vẫn giữ <strong>Đã tiếp thu</strong> (${accepted} mục), hãy sửa lại trên phần mềm rồi nộp lô mới.</li>`;
-          }).join('')}
-        </ul>
-      `;
-    }
-
-    function renderBatches(list = lastBatches) {
-      const q = (document.getElementById('batch-search')?.value || '').trim().toLowerCase();
-      const tbl = document.getElementById('batch-filter-table')?.value || '';
-      const stFilter = document.getElementById('batch-filter-status')?.value || '';
-      const filtered = list.filter((b) => {
-        if (tbl && b.source_table !== tbl) return false;
-        if (stFilter && b.trang_thai !== stFilter) return false;
-        if (q) {
-          const hay = `${b.id} ${b.file_name || ''} ${b.nguoi_gui || ''} ${b.ghi_chu || ''} ${b.ly_do_tu_choi || ''}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      });
-      document.getElementById('batch-count').textContent = filtered.length;
-      const tbody = document.getElementById('batch-rows');
-      const isManager = currentUser?.vai_tro === 'quan_ly';
-      if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" class="py-4 text-center text-textSecondary">Không có lô GeoJSON nào khớp bộ lọc.</td></tr>';
-        renderPagination('batch-pagination', 0, 1, PAGE_SIZE, () => {});
-        return;
-      }
-      const { page, slice } = paginateList(filtered, batchPage);
-      batchPage = page;
-      tbody.innerHTML = slice.map((b) => {
-        const st = STATUS_META[b.trang_thai] || { label: b.trang_thai, cls: 'bg-slate-100 text-slate-800' };
-        const previewLink = b.trang_thai === 'cho_duyet'
-          ? `<a href="${esc(getMapHomeUrl())}?preview_batch=${encodeURIComponent(b.id)}" class="inline-block px-2.5 py-1 rounded border border-primary/40 bg-emerald-50 text-primary hover:bg-emerald-100 text-[11px] font-semibold">Đối chiếu bản đồ</a>`
-          : '';
-        const approveBtns = isManager && b.trang_thai === 'cho_duyet'
-          ? `
-            <button type="button" data-approve="${esc(b.id)}" class="px-2.5 py-1 rounded bg-primary text-white hover:opacity-90 text-[11px] font-semibold">Phê duyệt &amp; Cập nhật</button>
-            <button type="button" data-reject="${esc(b.id)}" class="px-2 py-1 rounded border border-red-200 bg-red-50 text-red-800 hover:bg-red-100 text-[11px] font-medium">Từ chối</button>
-          `
-          : '';
-        const actionHtml = previewLink || approveBtns
-          ? `${previewLink} ${approveBtns}`
-          : `<span class="text-[11px] text-textSecondary">${b.trang_thai === 'tu_choi' ? 'Đã xóa file tạm' : 'Đã cập nhật CSDL'}</span>`;
-        const decisionTrace = (b.nguoi_duyet || b.ngay_duyet)
-          ? `<div class="mt-1 text-[10px] text-textSecondary tabular-nums">${b.trang_thai === 'tu_choi' ? 'Từ chối' : 'Duyệt'}: ${esc(b.nguoi_duyet || '—')} · ${esc(fmtDateTime(b.ngay_duyet))}</div>`
-          : '';
-        return `
-          <tr>
-            <td class="py-2.5 pr-2 font-mono">${esc(b.id)}</td>
-            <td class="py-2.5 pr-2 font-mono">${esc(b.source_table)}</td>
-            <td class="py-2.5 pr-2">${esc(b.file_name)}</td>
-            <td class="py-2.5 pr-2 font-mono">${Number(b.so_dong_cu).toLocaleString('vi-VN')} → <strong>${Number(b.so_dong_moi).toLocaleString('vi-VN')}</strong></td>
-            <td class="py-2.5 pr-2 text-[11px]">
-              <div>Gửi: <strong>${esc(b.nguoi_gui)}</strong> · <span class="tabular-nums text-textSecondary">${esc(fmtDateTime(b.ngay_tao))}</span></div>
-              ${b.ghi_chu ? `<div class="text-textSecondary">${esc(b.ghi_chu)}</div>` : ''}
-              ${b.ly_do_tu_choi ? `<div class="text-red-700">Lý do: ${esc(b.ly_do_tu_choi)}</div>` : ''}
-            </td>
-            <td class="py-2.5 pr-2">
-              <span class="px-2 py-0.5 rounded text-[11px] font-medium ${st.cls}">${esc(st.label)}</span>
-              ${decisionTrace}
-            </td>
-            <td class="py-2.5 text-right whitespace-nowrap space-x-1">${actionHtml}</td>
-          </tr>
-        `;
-      }).join('');
-
-      renderPagination('batch-pagination', filtered.length, batchPage, PAGE_SIZE, (nextPage) => {
-        batchPage = nextPage;
-        renderBatches();
-      });
-
-      tbody.querySelectorAll('[data-approve]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          const batch = lastBatches.find((item) => String(item.id) === String(btn.dataset.approve));
-          const acceptedCount = countAcceptedProposals(batch?.source_table);
-          const extraWarn = acceptedCount > 0
-            ? `\n\nLưu ý: Hệ thống sẽ tự động chuyển ${acceptedCount} đề xuất "Đã tiếp thu" của lớp ${batch.source_table} sang Đã xử lý.`
-            : '';
-          if (!confirm(`Xác nhận phê duyệt lô #${btn.dataset.approve} và cập nhật trực tiếp vào bảng gốc?${extraWarn}`)) return;
-          btn.disabled = true;
-          const res = await fetch(`/api/admin/import/batches/${encodeURIComponent(btn.dataset.approve)}/approve`, {
-            method: 'POST', headers: authHeaders()
-          });
-          const data = await res.json();
-          if (!res.ok) {
-            showBatchNotice(data.error || 'Phê duyệt thất bại.', true);
-            btn.disabled = false;
-            return;
-          }
-          const archivedMsg = data.archived_proposals_count > 0
-            ? `; đã tự động chuyển ${data.archived_proposals_count} đề xuất sang Đã xử lý`
-            : '';
-          showBatchNotice(`Dữ liệu bảng ${data.target_table} đã được phê duyệt và cập nhật (${data.previous_count} → ${data.inserted_count} dòng), đã xóa file tạm${archivedMsg}.`);
-          await loadAll();
-        });
-      });
-
-      tbody.querySelectorAll('[data-reject]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          const reason = prompt('Nhập lý do từ chối lô cập nhật này:');
-          if (!reason || !reason.trim()) return;
-          const res = await fetch(`/api/admin/import/batches/${encodeURIComponent(btn.dataset.reject)}/reject`, {
-            method: 'POST', headers: authHeaders(),
-            body: JSON.stringify({ ly_do_tu_choi: reason.trim() })
-          });
-          const data = await res.json();
-          if (!res.ok) { showBatchNotice(data.error || 'Từ chối thất bại.', true); return; }
-          showBatchNotice(`Đã từ chối lô #${btn.dataset.reject} và xóa file tạm (lưu lại lý do để rà soát).`);
-          await loadAll();
-        });
-      });
-    }
-
-    function summarizeDiff(row) {
-      const parts = [];
-      if (row.loai_thao_tac === 'them' && row.du_lieu_moi?.tendiadanh) parts.push(`Thêm: ${row.du_lieu_moi.tendiadanh}`);
-      else if (row.loai_thao_tac === 'sua') {
-        const oldName = row.du_lieu_cu?.tendiadanh || '';
-        const newName = row.du_lieu_moi?.tendiadanh || '';
-        if (newName && newName !== oldName) parts.push(`Tên: "${oldName}" → "${newName}"`);
-        if (row.geom_moi) parts.push('Đề xuất dời tọa độ');
-      } else if (row.loai_thao_tac === 'xoa') parts.push('Yêu cầu xóa đối tượng');
-      if (row.ghi_chu) parts.push(`Ghi chú: ${row.ghi_chu}`);
-      if (row.ly_do_tu_choi) parts.push(`Lý do từ chối: ${row.ly_do_tu_choi}`);
-      return parts.join(' | ') || '—';
-    }
-
-    function renderProposals() {
-      const isHistory = activeTab === 'history';
-      const rawList = isHistory ? lastHistory : (activeTab === 'points' ? lastPoints : lastLines);
-      const q = (document.getElementById('proposal-search')?.value || '').trim().toLowerCase();
-      const tbl = document.getElementById('proposal-filter-table')?.value || '';
-      const histRes = document.getElementById('history-filter-result')?.value || '';
-
-      const list = rawList.filter((row) => {
-        if (tbl && row.source_table !== tbl) return false;
-        if (isHistory && histRes && row.ket_qua !== histRes) return false;
-        if (q) {
-          const hay = `${row.id} ${row.proposal_id || ''} ${row.ten_hien_thi || ''} ${row.ten_xa || ''} ${row.nguoi_gui || ''} ${row.nguoi_xu_ly || ''} ${row.ghi_chu || ''} ${row.ly_do_tu_choi || ''}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      });
-
-      const tbody = document.getElementById('proposal-rows');
-      const msgEl = document.getElementById('queue-msg');
-      const isEditor = currentUser?.vai_tro === 'bien_tap';
-
-      if (list.length === 0) {
-        msgEl.textContent = isHistory ? 'Chưa có bản ghi lịch sử rà soát nào khớp bộ lọc.' : 'Không có yêu cầu nào trong bộ lọc hiện tại.';
-        msgEl.classList.remove('hidden');
-        tbody.innerHTML = '';
-        renderPagination('proposal-pagination', 0, 1, PAGE_SIZE, () => {});
-        return;
-      }
-      msgEl.classList.add('hidden');
-
-      const { page, slice } = paginateList(list, proposalPage);
-      proposalPage = page;
-
-      if (isHistory) {
-        tbody.innerHTML = slice.map((row) => {
-          const badge = row.ket_qua === 'da_cap_nhat'
-            ? `<span class="px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-100 text-emerald-800">Đã xử lý${row.batch_id ? ' (Lô #' + esc(row.batch_id) + ')' : ''}</span>`
-            : `<span class="px-2 py-0.5 rounded text-[11px] font-medium bg-red-100 text-red-800">Bị từ chối</span>`;
-          return `
-            <tr class="align-top">
-              <td class="py-2.5 pr-2 font-mono">${esc(row.proposal_id || row.id)}</td>
-              <td class="py-2.5 pr-2 whitespace-nowrap">
-                <div>${esc(TABLE_LABELS[row.source_table] || row.source_table)}</div>
-                <div class="text-[10px] text-textSecondary">${row.loai_de_xuat === 'lines' ? 'Tuyến' : 'Điểm'}</div>
-              </td>
-              <td class="py-2.5 pr-2 whitespace-nowrap font-medium">${esc(ACTION_LABELS[row.loai_thao_tac] || row.loai_thao_tac)}</td>
-              <td class="py-2.5 pr-2">
-                <div class="font-semibold">${esc(row.ten_hien_thi || '(Không tên)')}</div>
-                <div class="text-[11px] text-textSecondary font-mono">${esc(row.source_table)} · ${row.object_id ? '#' + esc(row.object_id) : 'Mới'}</div>
-              </td>
-              <td class="py-2.5 pr-2 whitespace-nowrap">${esc(row.ten_xa || row.ma_xa || '—')}</td>
-              <td class="py-2.5 pr-2 max-w-xs text-[11px] text-textSecondary">
-                <div>${esc(summarizeDiff(row))}</div>
-                <div class="mt-0.5 text-[10px] tabular-nums">Địa chính gửi: <strong class="text-textPrimary">${esc(row.nguoi_gui)}</strong> · ${esc(fmtDateTime(row.ngay_gui))}</div>
-                ${row.nguoi_xu_ly ? `<div class="mt-0.5 text-[10px] tabular-nums">Biên tập: <strong class="text-textPrimary">${esc(row.nguoi_xu_ly)}</strong> · ${esc(fmtDateTime(row.ngay_xu_ly))}</div>` : ''}
-                ${row.nguoi_duyet_lo ? `<div class="mt-0.5 text-[10px] tabular-nums">Quản lý duyệt lô: <strong class="text-textPrimary">${esc(row.nguoi_duyet_lo)}</strong></div>` : ''}
-              </td>
-              <td class="py-2.5 pr-2 whitespace-nowrap">${badge}</td>
-              <td class="py-2.5 text-right whitespace-nowrap text-[11px] text-textSecondary tabular-nums">
-                Lưu trữ:<br/>${esc(fmtDateTime(row.ngay_luu_tru))}
-              </td>
-            </tr>
-          `;
-        }).join('');
-      } else {
-        tbody.innerHTML = slice.map((row) => {
-          const st = STATUS_META[row.trang_thai] || { label: row.trang_thai, cls: 'bg-slate-100 text-slate-800' };
-          return `
-            <tr class="align-top">
-              <td class="py-2.5 pr-2 font-mono">${esc(row.id)}</td>
-              <td class="py-2.5 pr-2 whitespace-nowrap">${esc(TABLE_LABELS[row.source_table] || row.source_table)}</td>
-              <td class="py-2.5 pr-2 whitespace-nowrap font-medium">${esc(ACTION_LABELS[row.loai_thao_tac] || row.loai_thao_tac)}</td>
-              <td class="py-2.5 pr-2">
-                <div class="font-semibold">${esc(row.ten_hien_thi || '(Không tên)')}</div>
-                <div class="text-[11px] text-textSecondary font-mono">${esc(row.source_table)} · ${row.object_id ? '#' + esc(row.object_id) : 'Mới'}</div>
-              </td>
-              <td class="py-2.5 pr-2 whitespace-nowrap">${esc(row.ten_xa || row.ma_xa || '—')}</td>
-              <td class="py-2.5 pr-2 max-w-xs text-[11px] text-textSecondary">
-                <div>${esc(summarizeDiff(row))}</div>
-                <div class="mt-0.5 text-[10px] tabular-nums">Địa chính gửi: <strong class="text-textPrimary">${esc(row.nguoi_gui)}</strong> · ${esc(fmtDateTime(row.ngay_tao))}</div>
-                ${row.nguoi_xu_ly
-                  ? `<div class="mt-0.5 text-[10px] tabular-nums">Biên tập xử lý: <strong class="text-textPrimary">${esc(row.nguoi_xu_ly)}</strong> · ${esc(fmtDateTime(row.ngay_cap_nhat))}</div>`
-                  : (row.ngay_cap_nhat && row.ngay_cap_nhat !== row.ngay_tao
-                    ? `<div class="mt-0.5 text-[10px] tabular-nums">Cập nhật: ${esc(fmtDateTime(row.ngay_cap_nhat))}</div>`
-                    : '')}
-              </td>
-              <td class="py-2.5 pr-2 whitespace-nowrap"><span class="px-2 py-0.5 rounded text-[11px] font-medium ${st.cls}">${esc(st.label)}</span></td>
-              <td class="py-2.5 text-right whitespace-nowrap space-x-1">
-                <a href="${esc(getMapHomeUrl())}?proposal_kind=${encodeURIComponent(activeTab)}&amp;proposal_id=${encodeURIComponent(row.id)}" class="inline-block px-2 py-1 rounded border border-primary/40 bg-emerald-50 text-primary hover:bg-emerald-100 text-[11px] font-semibold">Xem bản đồ</a>
-                ${isEditor && row.trang_thai === 'cho_xu_ly' ? `
-                  <button type="button" data-id="${esc(row.id)}" data-status="dang_xu_ly" class="px-2 py-1 rounded border border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100 text-[11px] font-medium">Tiếp thu</button>
-                ` : ''}
-                ${isEditor ? `
-                  <button type="button" data-id="${esc(row.id)}" data-status="tu_choi" class="px-2 py-1 rounded border border-red-200 bg-red-50 text-red-800 hover:bg-red-100 text-[11px] font-medium">Từ chối</button>
-                ` : `<span class="text-[11px] text-textSecondary ml-1">Chỉ theo dõi</span>`}
-              </td>
-            </tr>
-          `;
-        }).join('');
-
-        tbody.querySelectorAll('button[data-status]').forEach((btn) => {
-          btn.addEventListener('click', () => updateProposalStatus(btn.dataset.id, btn.dataset.status));
-        });
-      }
-
-      renderPagination('proposal-pagination', list.length, proposalPage, PAGE_SIZE, (nextPage) => {
-        proposalPage = nextPage;
-        renderProposals();
-      });
-    }
-
-    async function updateProposalStatus(id, nextStatus) {
-      let reason = null;
-      if (nextStatus === 'tu_choi') {
-        reason = prompt('Nhập lý do từ chối yêu cầu này:');
-        if (!reason || !reason.trim()) return;
-      }
-      const res = await fetch(`/api/proposals/${activeTab}/${encodeURIComponent(id)}`, {
-        method: 'PATCH', headers: authHeaders(),
-        body: JSON.stringify({ trang_thai: nextStatus, ly_do_tu_choi: reason })
-      });
-      const data = await res.json();
-      if (!res.ok) return alert(data.error || `Lỗi HTTP ${res.status}`);
-      try { window.localStorage.setItem('webgis_portal_sync', String(Date.now())); } catch { /* ignore */ }
-      await loadAll();
-    }
-
-    function renderUsers(list = lastUsers) {
-      const q = (document.getElementById('user-search')?.value || '').trim().toLowerCase();
-      const roleFilter = document.getElementById('user-filter-role')?.value || '';
-      const filtered = list.filter((u) => {
-        if (roleFilter && u.vai_tro !== roleFilter) return false;
-        if (q) {
-          const hay = `${u.username || ''} ${u.ho_ten || ''}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      });
-      document.getElementById('user-count').textContent = filtered.length;
-      const tbody = document.getElementById('user-rows');
-      if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="6" class="py-4 text-center text-textSecondary">Không có tài khoản nào khớp bộ lọc.</td></tr>';
-        renderPagination('user-pagination', 0, 1, PAGE_SIZE, () => {});
-        return;
-      }
-      const { page, slice } = paginateList(filtered, userPage);
-      userPage = page;
-      tbody.innerHTML = slice.map((u) => {
-        const locked = u.trang_thai === 'khoa';
-        const isSelf = currentUser?.id === u.id;
-        const isOnline = Boolean(u.is_online);
-        const hasSession = Boolean(u.has_session);
-        const sessionBadge = isOnline
-          ? '<span class="px-1.5 py-0.5 rounded text-[10.5px] font-semibold bg-sky-100 text-sky-800">Online</span>'
-          : (hasSession ? '<span class="px-1.5 py-0.5 rounded text-[10.5px] font-semibold bg-amber-100 text-amber-800">Chưa thoát</span>' : '');
-        return `
-          <tr>
-            <td class="py-2 pr-2 font-mono">${esc(u.id)}</td>
-            <td class="py-2 pr-2 font-mono font-medium">${esc(u.username)}</td>
-            <td class="py-2 pr-2">${esc(u.ho_ten)}</td>
-            <td class="py-2 pr-2">${esc(ROLE_LABELS[u.vai_tro] || u.vai_tro)}</td>
-            <td class="py-2 pr-2 whitespace-nowrap space-x-1">
-              <span class="px-2 py-0.5 rounded text-[11px] font-medium ${locked ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800'}">${locked ? 'Đã khóa' : 'Hoạt động'}</span>
-              ${sessionBadge}
-            </td>
-            <td class="py-2 text-right whitespace-nowrap space-x-1">
-              ${(isOnline || hasSession) && !isSelf ? `<button type="button" data-kick="${esc(u.id)}" data-username="${esc(u.username)}" class="px-2 py-1 rounded border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 text-[11px] font-medium">Ngắt phiên</button>` : ''}
-              <button type="button" data-reset="${esc(u.id)}" class="px-2 py-1 rounded border border-surfaceHighlight bg-background hover:bg-surfaceSubtle text-[11px]">Đổi mật khẩu</button>
-              ${!isSelf ? `<button type="button" data-toggle="${esc(u.id)}" data-next="${locked ? 'hoat_dong' : 'khoa'}" class="px-2 py-1 rounded border ${locked ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-800'} text-[11px]">${locked ? 'Mở khóa' : 'Khóa'}</button>` : ''}
-            </td>
-          </tr>
-        `;
-      }).join('');
-
-      renderPagination('user-pagination', filtered.length, userPage, PAGE_SIZE, (nextPage) => {
-        userPage = nextPage;
-        renderUsers();
-      });
-
-      tbody.querySelectorAll('[data-kick]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          if (!confirm(`Ngắt phiên đăng nhập hiện tại của tài khoản "${btn.dataset.username}"?`)) return;
-          const res = await fetch(`/api/admin/users/${encodeURIComponent(btn.dataset.kick)}/kick`, {
-            method: 'POST', headers: authHeaders()
-          });
-          const data = await res.json();
-          if (!res.ok) return alert(data.error || 'Ngắt phiên thất bại.');
-          await loadAll();
-        });
-      });
-
-      tbody.querySelectorAll('[data-reset]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          const raw = prompt('Nhập mật khẩu mới (tối thiểu 6 ký tự):');
-          if (raw === null) return;
-          const pw = raw.trim();
-          if (pw.length < 6) {
-            alert('Mật khẩu phải có ít nhất 6 ký tự (không tính khoảng trắng đầu/cuối).');
-            return;
-          }
-          const res = await fetch(`/api/admin/users/${encodeURIComponent(btn.dataset.reset)}`, {
-            method: 'PATCH', headers: authHeaders(), body: JSON.stringify({ password: pw })
-          });
-          const data = await res.json();
-          if (!res.ok) return alert(data.error || 'Đổi mật khẩu thất bại.');
-          alert('Đã cập nhật mật khẩu thành công.');
-        });
-      });
-
-      tbody.querySelectorAll('[data-toggle]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          const res = await fetch(`/api/admin/users/${encodeURIComponent(btn.dataset.toggle)}`, {
-            method: 'PATCH', headers: authHeaders(), body: JSON.stringify({ trang_thai: btn.dataset.next })
-          });
-          const data = await res.json();
-          if (!res.ok) return alert(data.error || 'Cập nhật thất bại.');
-          await loadAll();
-        });
-      });
-    }
-
-    document.getElementById('create-user-form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const pw = document.getElementById('new-password').value.trim();
-      if (pw.length < 6) {
-        return alert('Mật khẩu phải có ít nhất 6 ký tự (không tính khoảng trắng đầu/cuối).');
-      }
-      const res = await fetch('/api/admin/users', {
-        method: 'POST', headers: authHeaders(),
-        body: JSON.stringify({
-          username: document.getElementById('new-username').value.trim(),
-          ho_ten: document.getElementById('new-fullname').value.trim(),
-          vai_tro: document.getElementById('new-role').value,
-          password: pw
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) return alert(data.error || 'Tạo tài khoản thất bại.');
-      e.target.reset();
-      await loadAll();
-    });
-
-    function syncProposalTableFilterOptions(tab) {
-      const sel = document.getElementById('proposal-filter-table');
-      if (!sel) return;
-      const prev = sel.value;
-      const opts = tab === 'points'
-        ? POINT_TABLE_OPTIONS
-        : tab === 'lines'
-          ? LINE_TABLE_OPTIONS
-          : [...POINT_TABLE_OPTIONS, ...LINE_TABLE_OPTIONS];
-      const allLabel = tab === 'points'
-        ? 'Tất cả lớp điểm'
-        : tab === 'lines'
-          ? 'Tất cả lớp tuyến'
-          : 'Tất cả lớp';
-      sel.innerHTML = [
-        `<option value="">${allLabel}</option>`,
-        ...opts.map((code) => `<option value="${esc(code)}">${esc(TABLE_LABELS[code] || code)}</option>`)
-      ].join('');
-      sel.value = opts.includes(prev) ? prev : '';
-    }
-
-    function switchProposalTab(tab) {
-      activeTab = tab;
-      proposalPage = 1;
-      const activeCls = 'px-3 py-1.5 whitespace-nowrap rounded-lg text-xs font-semibold bg-primary text-white';
-      const idleCls = 'px-3 py-1.5 whitespace-nowrap rounded-lg text-xs font-semibold bg-surfaceSubtle text-textPrimary hover:bg-surfaceHighlight';
-      document.getElementById('tab-points').className = tab === 'points' ? activeCls : idleCls;
-      document.getElementById('tab-lines').className = tab === 'lines' ? activeCls : idleCls;
-      document.getElementById('tab-history').className = tab === 'history' ? activeCls : idleCls;
-
-      const isHistory = tab === 'history';
-      filterStatusEl.classList.toggle('hidden', isHistory);
-      document.getElementById('export-menu-wrap').classList.toggle('hidden', isHistory);
-      closeExportPopover();
-      document.getElementById('history-filter-result').classList.toggle('hidden', !isHistory);
-      syncProposalTableFilterOptions(tab);
-      renderProposals();
-    }
-
-    document.getElementById('tab-points').addEventListener('click', () => switchProposalTab('points'));
-    document.getElementById('tab-lines').addEventListener('click', () => switchProposalTab('lines'));
-    document.getElementById('tab-history').addEventListener('click', () => switchProposalTab('history'));
-    filterStatusEl.addEventListener('change', () => { proposalPage = 1; loadAll(); });
-    document.getElementById('proposal-search').addEventListener('input', () => { proposalPage = 1; renderProposals(); });
-    document.getElementById('proposal-filter-table').addEventListener('change', () => { proposalPage = 1; renderProposals(); });
-    document.getElementById('history-filter-result').addEventListener('change', () => { proposalPage = 1; renderProposals(); });
-    document.getElementById('batch-search').addEventListener('input', () => { batchPage = 1; renderBatches(); });
-    document.getElementById('batch-filter-table').addEventListener('change', () => { batchPage = 1; renderBatches(); });
-    document.getElementById('batch-filter-status').addEventListener('change', () => { batchPage = 1; renderBatches(); });
-    document.getElementById('user-search').addEventListener('input', () => { userPage = 1; renderUsers(); });
-    document.getElementById('user-filter-role').addEventListener('change', () => { userPage = 1; renderUsers(); });
-    document.getElementById('refresh-btn').addEventListener('click', loadAll);
-
-    const exportWrapEl = document.getElementById('export-menu-wrap');
-    const exportPopoverEl = document.getElementById('export-popover');
-    const exportToggleBtn = document.getElementById('export-toggle-btn');
-
-    function closeExportPopover() {
-      exportPopoverEl.classList.add('hidden');
-      exportToggleBtn.setAttribute('aria-expanded', 'false');
-    }
-
-    exportToggleBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const willOpen = exportPopoverEl.classList.contains('hidden');
-      exportPopoverEl.classList.toggle('hidden', !willOpen);
-      exportToggleBtn.setAttribute('aria-expanded', String(willOpen));
-    });
-    document.getElementById('export-close-btn').addEventListener('click', closeExportPopover);
-    document.addEventListener('click', (e) => {
-      if (!exportWrapEl.contains(e.target)) closeExportPopover();
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') closeExportPopover();
-    });
-
-    document.getElementById('export-btn').addEventListener('click', async () => {
-      const acceptedOnly = document.getElementById('export-accepted-only')?.checked;
-      const effectiveStatus = acceptedOnly ? 'dang_xu_ly' : (filterStatusEl.value || '');
-      const status = effectiveStatus ? `&trang_thai=${encodeURIComponent(effectiveStatus)}` : '';
-      const tbl = document.getElementById('proposal-filter-table')?.value || '';
-      const tableParam = tbl ? `&source_table=${encodeURIComponent(tbl)}` : '';
-      const crs = exportCrsEl.value || 'EPSG:3405';
-      const res = await fetch(`/api/proposals/export?kind=${activeTab}${status}${tableParam}&crs=${encodeURIComponent(crs)}`, {
-        headers: { Authorization: `Bearer ${authToken}` }
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        return alert(err.error || `Xuất GeoJSON thất bại (HTTP ${res.status})`);
-      }
-      const disp = res.headers.get('Content-Disposition') || '';
-      const fnameMatch = disp.match(/filename="([^"]+)"/i);
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = fnameMatch ? fnameMatch[1] : `de_xuat_${activeTab}_${effectiveStatus || 'tat_ca'}_${crs.replace(/[:/]/g, '_')}.geojson`;
-      a.click();
-      URL.revokeObjectURL(url);
-      closeExportPopover();
-    });
-
-    // === Auto-normalize / Inspect / Submit batch / Direct apply ===
-    function resetImportForm() {
-      importFileEl.value = '';
-      importNoteEl.value = '';
-      rawUploadedGeoJson = null;
-      currentGeoJson = null;
-      currentFileName = '';
-      lastInspectResult = null;
-      importReport.classList.add('hidden');
-      importReport.innerHTML = '';
-    }
-
-    document.getElementById('import-cancel-btn').addEventListener('click', resetImportForm);
-
-    async function loadSelectedFileAndInspect() {
-      const file = importFileEl.files?.[0];
-      if (!file) return alert('Vui lòng chọn file .geojson trước.');
-      currentFileName = file.name;
-      try {
-        rawUploadedGeoJson = JSON.parse(await file.text());
-        currentGeoJson = rawUploadedGeoJson;
-        await runInspect(null);
-      } catch {
-        rawUploadedGeoJson = null;
-        currentGeoJson = null;
-        importReport.classList.remove('hidden');
-        importReport.innerHTML = `<p class="text-red-700 font-medium">Không đọc được file JSON/GeoJSON hợp lệ.</p>`;
-      }
-    }
-
-    importFileEl.addEventListener('change', () => {
-      if (importFileEl.files?.[0]) loadSelectedFileAndInspect();
-    });
-    document.getElementById('inspect-btn').addEventListener('click', loadSelectedFileAndInspect);
-
-    async function runInspect(overrideSourceCrs = null) {
-      if (!rawUploadedGeoJson) return;
-      importReport.classList.remove('hidden');
-      importReport.innerHTML = `<p class="text-textSecondary">Đang tự động nhận diện hệ tọa độ, chuẩn hóa về EPSG:4326 và đối chiếu 92 xã Thái Nguyên...</p>`;
-      const res = await fetch('/api/admin/import/inspect', {
-        method: 'POST', headers: authHeaders(),
-        body: JSON.stringify({
-          target_table: importTableEl.value,
-          geojson: rawUploadedGeoJson,
-          auto_reproject: true,
-          ...(overrideSourceCrs ? { source_crs: overrideSourceCrs } : {})
-        })
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        importReport.innerHTML = `<p class="text-red-700 font-medium">${esc(data.error || 'Kiểm tra thất bại.')}</p>`;
-        return;
-      }
-      currentGeoJson = data.auto_reprojected && data.normalized_geojson ? data.normalized_geojson : rawUploadedGeoJson;
-      lastInspectResult = data;
-      renderImportReport(data);
-    }
-
-    function renderImportReport(info) {
-      const ok = info.can_apply;
-      const isAdmin = currentUser?.vai_tro === 'quan_tri';
-      const badgeCls = ok ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-amber-100 text-amber-900 border-amber-200';
-      const geomText = Object.entries(info.geomTypes || {}).map(([k, v]) => `${k}: ${v}`).join(', ') || 'Không có';
-      const origCandidates = info.original_crs_candidates || info.crs_candidates || [];
-
-      const autoConvertedBanner = info.auto_reprojected ? `
-        <div class="p-2.5 rounded-lg bg-sky-50 border border-sky-200 flex flex-col lg:flex-row lg:items-center justify-between gap-2">
-          <div class="text-sky-950">
-            Đã tự động chuyển từ <strong>${esc(info.source_crs_label || info.source_crs)}</strong> → <code class="font-mono font-semibold">EPSG:4326</code>.
-          </div>
-          <div class="flex flex-wrap items-center gap-1.5">
-            <select id="override-crs-select" class="h-7 px-2 rounded border border-sky-300 bg-white text-[11px]">
-              ${(origCandidates.length > 0 ? origCandidates : (info.crs_options || []).filter((o) => o.is_projected)).map((c) => `
-                <option value="${esc(c.code)}" ${c.code === info.source_crs ? 'selected' : ''}>
-                  ${esc(c.label)}${typeof c.match_pct === 'number' ? ` (${c.match_pct}%)` : ''}
-                </option>
-              `).join('')}
-            </select>
-            <button id="override-crs-btn" type="button" class="h-7 px-2.5 rounded border border-sky-300 bg-white hover:bg-sky-100 text-sky-900 text-[11px] font-medium">
-              Đổi hệ nguồn
-            </button>
-          </div>
-        </div>
-      ` : '';
-
-      const fallbackManualSection = !info.auto_reprojected && info.isProjected ? `
-        <div class="p-3 rounded-lg bg-amber-50 border border-amber-200 space-y-2">
-          <p class="font-semibold text-amber-900">Không đủ độ khớp để tự chuyển — chọn hệ nguồn để chuẩn hóa về EPSG:4326:</p>
-          <div class="flex flex-col sm:flex-row gap-2">
-            <select id="source-crs-select" class="flex-1 h-8 px-2.5 rounded-lg border border-amber-300 bg-white text-xs">
-              ${(info.crs_candidates || []).map((c) => `
-                <option value="${esc(c.code)}">${esc(c.label)} — khớp ${c.match_pct}% (${c.sample_inside}/${c.sample_total} mẫu trong tỉnh)</option>
-              `).join('')}
-            </select>
-            <button id="reproject-btn" type="button" class="h-8 px-4 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700">Chuyển về EPSG:4326</button>
-          </div>
-        </div>
-      ` : '';
-
-      const acceptedForTable = countAcceptedProposals(info.target_table);
-      const actionSection = ok ? `
-        <div class="p-3 rounded-lg bg-emerald-50 border border-emerald-200 space-y-2">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-emerald-950 font-medium">
-              Sẵn sàng: thay <strong>${Number(info.current_count).toLocaleString('vi-VN')}</strong> dòng cũ → <strong>${Number(info.totalFeatures).toLocaleString('vi-VN')}</strong> dòng mới.
-            </span>
-            <div class="flex flex-wrap gap-2">
-              <button id="submit-batch-btn" type="button" class="h-8 px-4 rounded-lg bg-lake text-white font-semibold hover:opacity-90">Nộp lô chờ duyệt</button>
-              ${isAdmin ? `<button id="apply-direct-btn" type="button" class="h-8 px-4 rounded-lg bg-primary text-white font-semibold hover:opacity-90">Cập nhật trực tiếp (Admin)</button>` : ''}
-              <button id="report-cancel-btn" type="button" class="h-8 px-3 rounded-lg border border-surfaceHighlight bg-white hover:bg-surfaceSubtle text-textSecondary font-medium">Hủy</button>
-            </div>
-          </div>
-          ${acceptedForTable > 0 ? `<p class="text-[11px] text-emerald-900">Khi Quản lý phê duyệt lô này, <strong>${acceptedForTable}</strong> đề xuất "Đã tiếp thu" của lớp <code class="font-mono">${esc(info.target_table)}</code> sẽ tự động chuyển sang <strong>Đã xử lý</strong>.</p>` : ''}
-        </div>
-      ` : '';
-
-      importReport.innerHTML = `
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="font-semibold">Kết quả chuẩn hóa bảng <code class="font-mono text-primary">${esc(info.target_table)}</code></div>
-          <span class="px-2 py-0.5 rounded border text-[11px] font-semibold ${badgeCls}">${ok ? 'Đạt chuẩn' : 'Cần xử lý'}</span>
-        </div>
-        <p class="${ok ? 'text-emerald-800' : 'text-amber-900'} font-medium">${esc(info.message)}</p>
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-          <div class="p-2 rounded bg-surface border border-surfaceHighlight">Hiện tại: <strong>${Number(info.current_count).toLocaleString('vi-VN')}</strong></div>
-          <div class="p-2 rounded bg-surface border border-surfaceHighlight">File mới: <strong>${Number(info.totalFeatures).toLocaleString('vi-VN')}</strong></div>
-          <div class="p-2 rounded bg-surface border border-surfaceHighlight">Hình học: <strong>${esc(geomText)}</strong></div>
-          <div class="p-2 rounded bg-surface border border-surfaceHighlight">Thiếu/lệch maxa: <strong>${Number(info.missing_or_invalid_maxa || 0).toLocaleString('vi-VN')}</strong></div>
-        </div>
-        ${autoConvertedBanner}
-        ${fallbackManualSection}
-        ${actionSection}
-      `;
-
-      const overrideBtn = document.getElementById('override-crs-btn');
-      if (overrideBtn) {
-        overrideBtn.addEventListener('click', () => {
-          runInspect(document.getElementById('override-crs-select').value);
-        });
-      }
-
-      const reprojBtn = document.getElementById('reproject-btn');
-      if (reprojBtn) {
-        reprojBtn.addEventListener('click', () => {
-          runInspect(document.getElementById('source-crs-select').value);
-        });
-      }
-
-      const submitBtn = document.getElementById('submit-batch-btn');
-      if (submitBtn) {
-        submitBtn.addEventListener('click', async () => {
-          submitBtn.disabled = true;
-          const res = await fetch('/api/admin/import/submit-batch', {
-            method: 'POST', headers: authHeaders(),
-            body: JSON.stringify({
-              target_table: importTableEl.value,
-              geojson: currentGeoJson,
-              file_name: currentFileName,
-              ghi_chu: importNoteEl.value.trim()
-            })
-          });
-          const data = await res.json();
-          if (!res.ok) { alert(data.error || 'Nộp lô thất bại.'); submitBtn.disabled = false; return; }
-          importReport.innerHTML = `<p class="text-emerald-800 font-semibold">Đã nộp lô #${esc(data.data.id)} cho bảng <code>${esc(data.data.source_table)}</code> — đang chờ Cán bộ quản lý phê duyệt.</p>`;
-          importNoteEl.value = '';
-          await loadAll();
-        });
-      }
-
-      const directBtn = document.getElementById('apply-direct-btn');
-      if (directBtn) {
-        directBtn.addEventListener('click', async () => {
-          if (!confirm(`Xác nhận thay thế trực tiếp toàn bộ bảng ${importTableEl.value}?`)) return;
-          directBtn.disabled = true;
-          const res = await fetch('/api/admin/import/apply', {
-            method: 'POST', headers: authHeaders(),
-            body: JSON.stringify({ target_table: importTableEl.value, geojson: currentGeoJson, confirm_replace: true })
-          });
-          const data = await res.json();
-          if (!res.ok) { alert(data.error || 'Cập nhật thất bại.'); directBtn.disabled = false; return; }
-          importReport.innerHTML = `<p class="text-emerald-800 font-semibold">Cập nhật trực tiếp thành công: ${data.previous_count} → ${data.inserted_count} dòng.</p>`;
-          await loadAll();
-        });
-      }
-
-      const reportCancelBtn = document.getElementById('report-cancel-btn');
-      if (reportCancelBtn) {
-        reportCancelBtn.addEventListener('click', resetImportForm);
-      }
-    }
-
-    importTableEl.addEventListener('change', () => {
-      if (rawUploadedGeoJson && lastInspectResult) runInspect(null);
-    });
-
-    document.getElementById('back-to-map-link').href = getMapHomeUrl();
-    syncProposalTableFilterOptions(activeTab);
-    window.addEventListener('storage', (e) => {
-      if (e.key === 'webgis_portal_sync' && currentUser) loadAll();
-    });
-    document.addEventListener('visibilitychange', async () => {
-      if (document.hidden || !currentUser || !authToken) return;
-      try {
-        const res = await fetch('/api/auth/me', { headers: { Authorization: `Bearer ${authToken}` } });
-        if (res.status === 401) {
-          const data = await res.json().catch(() => ({}));
-          return handleSessionEnded(data.error);
-        }
-      } catch {
-        // Bỏ qua lỗi mạng tạm thời
-      }
-      loadAll();
-    });
-    checkSession();
-  </script>
+  <script src="/admin/admin.js" defer></script>
 </body>
 </html>

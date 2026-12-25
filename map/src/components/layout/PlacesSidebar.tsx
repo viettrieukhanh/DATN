@@ -47,6 +47,8 @@ export const PlacesSidebar: React.FC = () => {
   const fetchProposals = useAppStore((state) => state.fetchProposals);
   const selectedProposal = useAppStore((state) => state.selectedProposal);
   const setSelectedProposal = useAppStore((state) => state.setSelectedProposal);
+  const setModuleMode = useAppStore((state) => state.setModuleMode);
+  const setCoordJumpTarget = useAppStore((state) => state.setCoordJumpTarget);
   const dataStatus = useAppStore((state) => state.dataStatus);
   const isPlaceEditMode = useAppStore((state) => state.isPlaceEditMode);
   const [proposalSubTab, setProposalSubTab] = useState<'active' | 'history'>('active');
@@ -359,8 +361,29 @@ export const PlacesSidebar: React.FC = () => {
                   proposalHistory.map((h) => {
                     const actionText = h.loai_thao_tac === 'them' ? 'Thêm mới' : h.loai_thao_tac === 'xoa' ? 'Đề xuất xóa' : 'Chỉnh sửa';
                     const isUpdated = h.ket_qua === 'da_cap_nhat';
+                    const hasCoord = h.lng !== null && h.lng !== undefined && h.lat !== null && h.lat !== undefined
+                      && Number.isFinite(Number(h.lng)) && Number.isFinite(Number(h.lat));
+                    const openCoord = () => {
+                      if (!hasCoord) return;
+                      setModuleMode('places');
+                      if (!activePlaceGroups.includes(h.source_table)) {
+                        setActivePlaceGroups([...activePlaceGroups, h.source_table]);
+                      }
+                      setCoordJumpTarget({
+                        lng: Number(h.lng),
+                        lat: Number(h.lat),
+                        label: h.ten_hien_thi || h.source_table
+                      });
+                    };
                     return (
-                      <div key={h.id} className="px-2.5 py-1.5 text-[11px] bg-white/60 space-y-0.5">
+                      <div
+                        key={h.id}
+                        role={hasCoord ? 'button' : undefined}
+                        tabIndex={hasCoord ? 0 : undefined}
+                        onClick={hasCoord ? openCoord : undefined}
+                        onKeyDown={hasCoord ? (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openCoord(); } } : undefined}
+                        className={`px-2.5 py-1.5 text-[11px] bg-white/60 space-y-0.5${hasCoord ? ' hover:bg-[#edf4f2] transition-colors cursor-pointer' : ''}`}
+                      >
                         <div className="flex items-center justify-between gap-1.5">
                           <span className="font-semibold text-[#0f241f] truncate">
                             #{h.proposal_id || h.id} · {h.ten_hien_thi || '(Không tên)'}
@@ -373,6 +396,7 @@ export const PlacesSidebar: React.FC = () => {
                         </div>
                         <p className="text-[10.5px] text-[#475e58] truncate">
                           {PLACE_LAYER_META[h.source_table]?.label || h.source_table} · {actionText}
+                          {hasCoord && <span className="text-[#0f766e]"> · Xem vị trí</span>}
                         </p>
                         {h.ly_do_tu_choi && (
                           <p className="text-[10.5px] text-red-700 leading-snug">

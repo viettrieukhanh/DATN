@@ -11,9 +11,6 @@ export default defineConfig({
           if (id.includes('maplibre-gl') || id.includes('react-map-gl')) {
             return 'maplibre-vendor';
           }
-          if (id.includes('recharts')) {
-            return 'charts-vendor';
-          }
         }
       }
     }
@@ -41,6 +38,11 @@ export default defineConfig({
       '/tiles': {
         target: 'http://localhost:3001',
         changeOrigin: true
+      },
+      '/ws': {
+        target: 'http://localhost:3001',
+        ws: true,
+        changeOrigin: true
       }
     }
   },
@@ -67,6 +69,11 @@ export default defineConfig({
       },
       '/tiles': {
         target: 'http://localhost:3001',
+        changeOrigin: true
+      },
+      '/ws': {
+        target: 'http://localhost:3001',
+        ws: true,
         changeOrigin: true
       }
     }

@@ -1,6 +1,6 @@
 import React, { Suspense, useEffect } from 'react';
 import { AlertTriangle, ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { apiUrl } from './services/api';
+import { absApiUrl, apiUrl } from './services/api';
 import { useAppStore } from './store/useAppStore';
 import { TopNavbar } from './components/layout/TopNavbar';
 import { MainMap } from './components/map/MainMap';
@@ -34,69 +34,56 @@ const App: React.FC = () => {
   useEffect(() => {
     if (!authToken) return;
     let stopped = false;
-    let controller = new AbortController();
+    let pageHidden = false;
+    let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
 
     const handleEnded = (message?: string) => {
       if (stopped) return;
       stopped = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      try { ws?.close(); } catch { /* ignore */ }
       logout(false);
       setSessionNotice(
         message || 'Cảnh báo: Tài khoản của bạn vừa được đăng nhập từ thiết bị khác. Phiên làm việc tại đây đã kết thúc.'
       );
     };
 
-    const connectStream = async () => {
-      if (stopped) return;
-      controller = new AbortController();
-      try {
-        const res = await fetch(apiUrl('/api/auth/session-events'), {
-          headers: { Authorization: `Bearer ${authToken}` },
-          signal: controller.signal
-        });
-        if (res.status === 401) {
-          const payload = (await res.json().catch(() => ({}))) as { error?: string };
-          handleEnded(payload.error);
+    const connectWs = () => {
+      if (stopped || pageHidden || ws) return;
+      const wsUrl = absApiUrl('/ws/session').replace(/^http/i, 'ws');
+      const socket = new WebSocket(wsUrl);
+      ws = socket;
+
+      socket.onopen = () => {
+        if (stopped || pageHidden) {
+          socket.close();
           return;
         }
-        if (!res.ok || !res.body) throw new Error('stream_unavailable');
+        socket.send(JSON.stringify({ type: 'auth', token: authToken }));
+      };
 
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        while (!stopped) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split(/\r?\n\r?\n/);
-          buffer = frames.pop() || '';
-          for (const frame of frames) {
-            if (!frame.includes('event: session_ended')) continue;
-            const dataLine = frame.split(/\r?\n/).find((l) => l.startsWith('data:'));
-            if (dataLine) {
-              try {
-                const parsed = JSON.parse(dataLine.slice(5).trim()) as { message?: string };
-                handleEnded(parsed.message);
-                return;
-              } catch {
-                handleEnded();
-                return;
-              }
-            }
-            handleEnded();
-            return;
+      socket.onmessage = (event) => {
+        try {
+          const data = JSON.parse(String(event.data)) as { event?: string; message?: string };
+          if (data?.event === 'session_ended') {
+            handleEnded(data.message);
           }
+        } catch {
+          // Bỏ qua gói tin không hợp lệ
         }
-      } catch {
-        // Kết nối tạm thời bị ngắt (F5/mạng) -> thử nối lại
-      }
-      if (!stopped) {
-        reconnectTimer = window.setTimeout(connectStream, 5000);
-      }
+      };
+
+      socket.onclose = (event) => {
+        if (ws === socket) ws = null;
+        if (stopped || pageHidden || event.code === 4001) return;
+        reconnectTimer = window.setTimeout(connectWs, 3000);
+      };
     };
 
-    const verifyActiveSession = async () => {
+    const verifyOnResume = async () => {
       if (stopped || document.hidden) return;
+      if (!ws && !pageHidden) connectWs();
       try {
         const res = await fetch(apiUrl('/api/auth/me'), {
           headers: { Authorization: `Bearer ${authToken}` }
@@ -110,13 +97,37 @@ const App: React.FC = () => {
       }
     };
 
-    connectStream();
-    document.addEventListener('visibilitychange', verifyActiveSession);
+    const closeSocket = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      try { ws?.close(); } catch { /* ignore */ }
+      ws = null;
+    };
+
+    const handlePageHide = () => {
+      pageHidden = true;
+      closeSocket();
+    };
+
+    const handlePageShow = (ev: PageTransitionEvent) => {
+      if (!ev.persisted || stopped) return;
+      pageHidden = false;
+      connectWs();
+      void verifyOnResume();
+    };
+
+    connectWs();
+    document.addEventListener('visibilitychange', verifyOnResume);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
     return () => {
       stopped = true;
-      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      controller.abort();
-      document.removeEventListener('visibilitychange', verifyActiveSession);
+      closeSocket();
+      document.removeEventListener('visibilitychange', verifyOnResume);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
     };
   }, [authToken, logout, setSessionNotice]);
 

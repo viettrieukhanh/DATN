@@ -1,4 +1,5 @@
 const { isPlaceTable, isLineTable, normalizeTableName } = require('../utils/placeTables');
+const { tableExists } = require('../utils/dbHelpers');
 
 // Danh mục hệ tọa độ nguồn hỗ trợ chuyển sang EPSG:4326 bằng PostGIS ST_Transform.
 // VN-2000 dùng đúng bộ 7 tham số chuyển đổi sang WGS-84 khớp spatial_ref_sys và fill_gdb_communes.py.
@@ -14,7 +15,8 @@ const SUPPORTED_CRS = Object.freeze([
     proj4: null,
     isProjected: false,
     geojsonCrsName: 'urn:ogc:def:crs:EPSG::4326',
-    fileTag: 'WGS84_4326'
+    fileTag: 'WGS84_4326',
+    esriWkt: 'GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]'
   },
   {
     code: 'EPSG:3405',
@@ -23,7 +25,8 @@ const SUPPORTED_CRS = Object.freeze([
     proj4: null,
     isProjected: true,
     geojsonCrsName: 'urn:ogc:def:crs:EPSG::3405',
-    fileTag: 'VN2000_3405'
+    fileTag: 'VN2000_3405',
+    esriWkt: 'PROJCS["VN_2000_UTM_Zone_48N",GEOGCS["GCS_VN_2000",DATUM["D_Vietnam_2000",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",105.0],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]'
   },
   {
     code: 'VN2000_TM3_106_5',
@@ -32,7 +35,8 @@ const SUPPORTED_CRS = Object.freeze([
     proj4: `+proj=tmerc +lat_0=0 +lon_0=106.5 +k=0.9999 +x_0=500000 +y_0=0 +ellps=WGS84 +towgs84=${VN2000_TOWGS84} +units=m +no_defs`,
     isProjected: true,
     geojsonCrsName: 'urn:ogc:def:crs:EPSG::9209',
-    fileTag: 'VN2000_TN_106_5'
+    fileTag: 'VN2000_TN_106_5',
+    esriWkt: 'PROJCS["VN_2000_TM_3_106_30",GEOGCS["GCS_VN_2000",DATUM["D_Vietnam_2000",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",106.5],PARAMETER["Scale_Factor",0.9999],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]'
   },
   {
     code: 'VN2000_TM3_105_0',
@@ -41,7 +45,8 @@ const SUPPORTED_CRS = Object.freeze([
     proj4: `+proj=tmerc +lat_0=0 +lon_0=105.0 +k=0.9999 +x_0=500000 +y_0=0 +ellps=WGS84 +towgs84=${VN2000_TOWGS84} +units=m +no_defs`,
     isProjected: true,
     geojsonCrsName: 'VN2000_TM3_105_0',
-    fileTag: 'VN2000_TM3_105'
+    fileTag: 'VN2000_TM3_105',
+    esriWkt: 'PROJCS["VN_2000_TM_3_105_00",GEOGCS["GCS_VN_2000",DATUM["D_Vietnam_2000",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",105.0],PARAMETER["Scale_Factor",0.9999],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]'
   },
   {
     code: 'EPSG:3406',
@@ -50,7 +55,8 @@ const SUPPORTED_CRS = Object.freeze([
     proj4: null,
     isProjected: true,
     geojsonCrsName: 'urn:ogc:def:crs:EPSG::3406',
-    fileTag: 'VN2000_3406'
+    fileTag: 'VN2000_3406',
+    esriWkt: 'PROJCS["VN_2000_UTM_Zone_49N",GEOGCS["GCS_VN_2000",DATUM["D_Vietnam_2000",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",111.0],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]'
   },
   {
     code: 'EPSG:3857',
@@ -59,7 +65,8 @@ const SUPPORTED_CRS = Object.freeze([
     proj4: null,
     isProjected: true,
     geojsonCrsName: 'urn:ogc:def:crs:EPSG::3857',
-    fileTag: 'EPSG3857'
+    fileTag: 'EPSG3857',
+    esriWkt: 'PROJCS["WGS_1984_Web_Mercator_Auxiliary_Sphere",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Mercator_Auxiliary_Sphere"],PARAMETER["False_Easting",0.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",0.0],PARAMETER["Standard_Parallel_1",0.0],PARAMETER["Auxiliary_Sphere_Type",0.0],UNIT["Meter",1.0]]'
   }
 ]);
 
@@ -89,6 +96,15 @@ function walkCoords(coords, visitor) {
   for (const child of coords) {
     walkCoords(child, visitor);
   }
+}
+
+function hasValidCoords(geom) {
+  if (!geom || !geom.type || !Array.isArray(geom.coordinates)) return false;
+  let found = false;
+  walkCoords(geom.coordinates, (x, y) => {
+    if (Number.isFinite(x) && Number.isFinite(y)) found = true;
+  });
+  return found;
 }
 
 /**
@@ -202,7 +218,7 @@ function pickGeometryCompatibility(targetTable, geomTypes) {
 function sampleValidGeometries(geojson, limit = 60) {
   const result = [];
   for (const ft of geojson.features) {
-    if (ft?.geometry && Array.isArray(ft.geometry.coordinates) && ft.geometry.coordinates.length > 0) {
+    if (hasValidCoords(ft?.geometry)) {
       result.push(ft.geometry);
       if (result.length >= limit) break;
     }
@@ -223,7 +239,10 @@ async function inspectImport(pool, rawTargetTable, geojson) {
   const crsInfo = detectGeoJsonCrs(geojson);
   const geomCheck = pickGeometryCompatibility(targetTable, crsInfo.geomTypes);
 
-  const curRes = await pool.query(`SELECT COUNT(*)::int AS cnt FROM "${targetTable}"`);
+  const hasTarget = await tableExists(pool, targetTable);
+  const curRes = hasTarget
+    ? await pool.query(`SELECT COUNT(*)::int AS cnt FROM "${targetTable}"`)
+    : { rows: [{ cnt: 0 }] };
   const currentCount = Number(curRes.rows[0]?.cnt || 0);
 
   let insideCount = 0;
@@ -279,18 +298,23 @@ async function inspectImport(pool, rawTargetTable, geojson) {
       });
     } else {
       // Kiểm tra độ khớp thực tế với 92 xã Thái Nguyên khi tọa độ ở dạng EPSG:4326
-      const expr = 'ST_SetSRID(ST_GeomFromGeoJSON(g), 4326)';
-      const scoreRes = await pool.query(
-        `
-          SELECT
-            COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM xa WHERE ST_Intersects(xa.geom, pt)))::int AS inside_cnt
-          FROM (
-            SELECT ${expr} AS pt
-            FROM jsonb_array_elements_text($1::jsonb) AS g
-          ) s
-        `,
-        [JSON.stringify(sample.map((g) => JSON.stringify(g)))]
-      );
+      const expr = 'ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON(g), 4326))';
+      let scoreRes;
+      try {
+        scoreRes = await pool.query(
+          `
+            SELECT
+              COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM xa WHERE ST_Intersects(xa.geom, pt)))::int AS inside_cnt
+            FROM (
+              SELECT ${expr} AS pt
+              FROM jsonb_array_elements_text($1::jsonb) AS g
+            ) s
+          `,
+          [JSON.stringify(sample.map((g) => JSON.stringify(g)))]
+        );
+      } catch {
+        throw Object.assign(new Error('Hình học GeoJSON không hợp lệ hoặc không thể phân tích bằng PostGIS.'), { statusCode: 400 });
+      }
       insideCount = Number(scoreRes.rows[0]?.inside_cnt || 0);
       const samplePct = sample.length > 0 ? Math.round((insideCount / sample.length) * 100) : 0;
 
@@ -389,7 +413,7 @@ async function reprojectGeoJson(pool, geojson, sourceCrsCode) {
   const transformExpr = buildTransformSqlExpr('ST_GeomFromGeoJSON(item.geom_text)', crs);
   const input = geojson.features.map((ft, idx) => ({
     idx,
-    geom_text: ft?.geometry ? JSON.stringify(ft.geometry) : null
+    geom_text: hasValidCoords(ft?.geometry) ? JSON.stringify(ft.geometry) : null
   }));
 
   const { rows } = await pool.query(
@@ -450,11 +474,12 @@ function coerceColumnValue(rawValue, udtName) {
 
 /**
  * Thay thế toàn bộ 1 bảng địa danh trong 1 SQL transaction an toàn:
+ * - Dùng advisory xact lock để tuần tự hóa với luồng gửi đề xuất (pg_try_advisory_xact_lock_shared).
  * - Tự tạo bảng sao lưu _backup_<table> bên trong DB trước khi xóa dữ liệu cũ.
- * - Chuẩn hóa matinh = '19', tự điền maxa bằng ST_Covers nếu thiếu/sai mã xã.
- * - Lỗi bất kỳ dòng nào sẽ ROLLBACK giữ nguyên dữ liệu cũ.
+ * - Nạp theo lô 500 dòng/lệnh INSERT và chạy 1 UPDATE không gian duy nhất điền maxa còn thiếu.
+ * - Hỗ trợ truyền externalClient để chạy chung transaction với bước phê duyệt lô & lưu trữ đề xuất.
  */
-async function applyGeoJsonImport(pool, rawTargetTable, geojson) {
+async function applyGeoJsonImport(pool, rawTargetTable, geojson, { client: externalClient } = {}) {
   const targetTable = normalizeTableName(rawTargetTable);
   if (!isPlaceTable(targetTable)) {
     throw Object.assign(new Error('Tên bảng đích không hợp lệ (chỉ hỗ trợ 7 bảng địa danh).'), { statusCode: 400 });
@@ -481,12 +506,18 @@ async function applyGeoJsonImport(pool, rawTargetTable, geojson) {
   );
   const cols = colRes.rows;
   const colNames = cols.map((c) => c.column_name);
+  const hasMaxaCol = colNames.includes('maxa');
   const lineMode = isLineTable(targetTable);
   const backupTable = `_backup_${targetTable}`;
+  const ownsTx = !externalClient;
+  const client = externalClient || await pool.connect();
 
-  const client = await pool.connect();
   try {
-    await client.query('BEGIN');
+    if (ownsTx) {
+      await client.query('BEGIN');
+    }
+
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [targetTable]);
 
     const prevRes = await client.query(`SELECT COUNT(*)::int AS cnt FROM "${targetTable}"`);
     const previousCount = Number(prevRes.rows[0]?.cnt || 0);
@@ -501,29 +532,24 @@ async function applyGeoJsonImport(pool, rawTargetTable, geojson) {
     await client.query(`DELETE FROM "${targetTable}"`);
 
     const colSqlList = ['geom', ...colNames.map((n) => `"${n}"`)].join(', ');
-    const geomPlaceholder = lineMode
-      ? 'CASE WHEN $1::text IS NULL THEN NULL ELSE ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON($1::text), 4326)) END'
-      : 'CASE WHEN $1::text IS NULL THEN NULL ELSE ST_SetSRID(ST_GeomFromGeoJSON($1::text), 4326) END';
-    const valPlaceholders = [geomPlaceholder, ...colNames.map((_, idx) => `$${idx + 2}`)].join(', ');
-    const insertSql = `INSERT INTO "${targetTable}" (${colSqlList}) VALUES (${valPlaceholders})`;
+    const colsPerRow = 1 + colNames.length;
+    const CHUNK_SIZE = 500;
 
     let insertedCount = 0;
     let nullGeomCount = 0;
     let autoFilledMaxa = 0;
+    let needsSpatialMaxaFill = false;
 
+    const preparedRows = [];
     for (const ft of geojson.features) {
       const props = ft?.properties || {};
-      const geomText = ft?.geometry && Array.isArray(ft.geometry.coordinates) && ft.geometry.coordinates.length > 0
-        ? JSON.stringify(ft.geometry)
-        : null;
+      const geomText = hasValidCoords(ft?.geometry) ? JSON.stringify(ft.geometry) : null;
       if (!geomText) nullGeomCount += 1;
 
-      const values = [geomText];
-      let maxaValue = null;
-
+      const rowValues = [geomText];
       for (const col of cols) {
         if (col.column_name === 'matinh') {
-          values.push('19');
+          rowValues.push('19');
           continue;
         }
         const raw = getPropCaseInsensitive(props, col.column_name.toLowerCase());
@@ -532,24 +558,50 @@ async function applyGeoJsonImport(pool, rawTargetTable, geojson) {
           const cleaned = val ? val.trim() : '';
           if (cleaned && validXa.has(cleaned)) {
             val = cleaned;
-          } else if (geomText) {
-            const spatialRes = await client.query(
-              `SELECT ma_xa FROM xa WHERE ST_Intersects(geom, ST_SetSRID(ST_GeomFromGeoJSON($1::text), 4326)) LIMIT 1`,
-              [geomText]
-            );
-            val = spatialRes.rows[0]?.ma_xa || null;
-            if (val) autoFilledMaxa += 1;
           } else {
             val = null;
+            if (geomText) needsSpatialMaxaFill = true;
           }
-          maxaValue = val;
         }
-        values.push(val);
+        rowValues.push(val);
       }
-      void maxaValue;
+      preparedRows.push(rowValues);
+    }
 
-      await client.query(insertSql, values);
-      insertedCount += 1;
+    for (let start = 0; start < preparedRows.length; start += CHUNK_SIZE) {
+      const chunk = preparedRows.slice(start, start + CHUNK_SIZE);
+      const values = [];
+      const rowPlaceholders = chunk.map((rowVals, rowIdx) => {
+        const base = rowIdx * colsPerRow;
+        values.push(...rowVals);
+        const geomParam = `$${base + 1}::text`;
+        const geomExpr = lineMode
+          ? `CASE WHEN ${geomParam} IS NULL THEN NULL ELSE ST_Multi(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON(${geomParam}), 4326))) END`
+          : `CASE WHEN ${geomParam} IS NULL THEN NULL ELSE ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON(${geomParam}), 4326)) END`;
+        const attrParams = colNames.map((_, cIdx) => `$${base + 2 + cIdx}`);
+        return `(${[geomExpr, ...attrParams].join(', ')})`;
+      });
+      await client.query(
+        `INSERT INTO "${targetTable}" (${colSqlList}) VALUES ${rowPlaceholders.join(', ')}`,
+        values
+      );
+      insertedCount += chunk.length;
+    }
+
+    if (hasMaxaCol && needsSpatialMaxaFill) {
+      const updRes = await client.query(`
+        UPDATE "${targetTable}" t
+        SET maxa = s.ma_xa
+        FROM (
+          SELECT DISTINCT ON (t2.id) t2.id, x.ma_xa
+          FROM "${targetTable}" t2
+          JOIN xa x ON ST_Intersects(x.geom, t2.geom)
+          WHERE t2.maxa IS NULL AND t2.geom IS NOT NULL
+          ORDER BY t2.id, x.ma_xa
+        ) s
+        WHERE t.id = s.id
+      `);
+      autoFilledMaxa = Number(updRes.rowCount || 0);
     }
 
     await client.query(
@@ -557,7 +609,9 @@ async function applyGeoJsonImport(pool, rawTargetTable, geojson) {
       [targetTable]
     );
 
-    await client.query('COMMIT');
+    if (ownsTx) {
+      await client.query('COMMIT');
+    }
 
     return {
       target_table: targetTable,
@@ -568,10 +622,14 @@ async function applyGeoJsonImport(pool, rawTargetTable, geojson) {
       auto_filled_maxa: autoFilledMaxa
     };
   } catch (error) {
-    await client.query('ROLLBACK');
+    if (ownsTx) {
+      await client.query('ROLLBACK');
+    }
     throw error;
   } finally {
-    client.release();
+    if (ownsTx) {
+      client.release();
+    }
   }
 }
 

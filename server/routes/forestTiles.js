@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const express = require('express');
-const { renderForestRangeTile, renderTerrainClassTile, inspectForestPatch } = require('../services/forestTileService');
+const { renderForestRangeTile, renderTerrainClassTile, inspectForestPatch, hasCachedTile } = require('../services/forestTileService');
 
 const MIN_YEAR = 2017;
 const MAX_YEAR = 2025;
@@ -15,7 +15,12 @@ function parseStrictInt(raw) {
   return Number.parseInt(String(raw), 10);
 }
 
-function createForestTilesRouter() {
+function isZxyInBounds(z, x, y) {
+  const maxIdx = 1 << z;
+  return x >= 0 && y >= 0 && x < maxIdx && y < maxIdx;
+}
+
+function createForestTilesRouter({ tileLimiter } = {}) {
   const router = express.Router();
 
   router.get('/tiles/terrain-layer/:layer/:z/:x/:y.png', async (req, res, next) => {
@@ -31,6 +36,14 @@ function createForestTilesRouter() {
         || z < MIN_ZOOM || z > MAX_ZOOM
       ) {
         return res.status(400).json({ error: 'Tham số tile địa hình không hợp lệ.' });
+      }
+      if (!isZxyInBounds(z, x, y)) {
+        return res.status(204).end();
+      }
+
+      const cacheKey = `t:${layer}:${z}/${x}/${y}`;
+      if (!hasCachedTile(cacheKey) && tileLimiter && !tileLimiter.enforce(req, res)) {
+        return undefined;
       }
 
       const pngBuffer = await renderTerrainClassTile(layer, z, x, y);
@@ -64,6 +77,14 @@ function createForestTilesRouter() {
       if (!['all', 'loss', 'gain'].includes(show)) {
         return res.status(400).json({ error: 'Tham số show phải là all, loss hoặc gain.' });
       }
+      if (!isZxyInBounds(z, x, y)) {
+        return res.status(204).end();
+      }
+
+      const cacheKey = `f:${fromYear}:${toYear}:${show}:${z}/${x}/${y}`;
+      if (!hasCachedTile(cacheKey) && tileLimiter && !tileLimiter.enforce(req, res)) {
+        return undefined;
+      }
 
       const pngBuffer = await renderForestRangeTile(fromYear, toYear, z, x, y, show);
       res.setHeader('Content-Type', 'image/png');
@@ -74,16 +95,19 @@ function createForestTilesRouter() {
     }
   });
 
-  router.get('/api/forest/inspect', (req, res, next) => {
+  router.get('/api/forest/inspect', async (req, res, next) => {
     try {
-      const lng = Number(req.query.lng);
-      const lat = Number(req.query.lat);
+      const rawLng = typeof req.query.lng === 'string' ? req.query.lng.trim() : '';
+      const rawLat = typeof req.query.lat === 'string' ? req.query.lat.trim() : '';
+      const lng = rawLng !== '' ? Number(rawLng) : NaN;
+      const lat = rawLat !== '' ? Number(rawLat) : NaN;
       const fromYear = parseStrictInt(req.query.from);
       const toYear = parseStrictInt(req.query.to);
       const show = String(req.query.show || 'all');
 
       if (
         !Number.isFinite(lng) || !Number.isFinite(lat)
+        || lng < -180 || lng > 180 || lat < -90 || lat > 90
         || fromYear === null || toYear === null
         || fromYear < MIN_YEAR || fromYear > MAX_YEAR
         || toYear < MIN_YEAR || toYear > MAX_YEAR
@@ -93,7 +117,7 @@ function createForestTilesRouter() {
         return res.status(400).json({ error: 'Tham số inspect khoảnh rừng không hợp lệ.' });
       }
 
-      const result = inspectForestPatch(lng, lat, fromYear, toYear, show);
+      const result = await inspectForestPatch(lng, lat, fromYear, toYear, show);
       return res.json(result);
     } catch (error) {
       return next(error);
@@ -130,9 +154,8 @@ function createForestTilesRouter() {
       }
 
       const gzPath = path.join(ZONES_ROOT, `${fromYear}_${toYear}.geojson.gz`);
-      let gzBuffer;
       try {
-        gzBuffer = await fs.promises.readFile(gzPath);
+        await fs.promises.access(gzPath, fs.constants.R_OK);
       } catch (err) {
         if (err && err.code === 'ENOENT') {
           return res.status(404).json({ error: `Chưa có dữ liệu khoanh vùng ${fromYear}-${toYear}.` });
@@ -142,12 +165,27 @@ function createForestTilesRouter() {
 
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('Vary', 'Accept-Encoding');
       const acceptEncoding = String(req.headers['accept-encoding'] || '');
       if (acceptEncoding.includes('gzip')) {
         res.setHeader('Content-Encoding', 'gzip');
-        return res.send(gzBuffer);
+        const gzStream = fs.createReadStream(gzPath);
+        gzStream.on('error', (err) => {
+          if (!res.headersSent) next(err);
+          else res.destroy(err);
+        });
+        return gzStream.pipe(res);
       }
-      return res.send(zlib.gunzipSync(gzBuffer));
+
+      const gzStream = fs.createReadStream(gzPath);
+      const gunzip = zlib.createGunzip();
+      const onStreamErr = (err) => {
+        if (!res.headersSent) next(err);
+        else res.destroy(err);
+      };
+      gzStream.on('error', onStreamErr);
+      gunzip.on('error', onStreamErr);
+      return gzStream.pipe(gunzip).pipe(res);
     } catch (error) {
       return next(error);
     }

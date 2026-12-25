@@ -12,13 +12,25 @@ function invalidatePlaceTilesCache(tableName) {
   }
 }
 
+function getCachedTile(key) {
+  if (!tileCache.has(key)) return undefined;
+  const val = tileCache.get(key);
+  tileCache.delete(key);
+  tileCache.set(key, val);
+  return val;
+}
+
 function setCachedTile(key, buf) {
-  if (tileCache.size >= MAX_CACHE_ENTRIES) {
+  if (tileCache.has(key)) {
+    tileCache.delete(key);
+  } else if (tileCache.size >= MAX_CACHE_ENTRIES) {
     const oldest = tileCache.keys().next().value;
     tileCache.delete(oldest);
   }
   tileCache.set(key, buf);
 }
+
+const VALID_XA_TTL_MS = 5 * 60 * 1000;
 
 function isValidZxy(z, x, y, minZ, maxZ) {
   if (!Number.isInteger(z) || !Number.isInteger(x) || !Number.isInteger(y)) return false;
@@ -34,6 +46,18 @@ function isValidZxy(z, x, y, minZ, maxZ) {
  */
 function createVectorTilesRouter({ pool, tileLimiter }) {
   const router = express.Router();
+  let validXaSet = null;
+  let validXaExpiresAt = 0;
+
+  async function isKnownCommune(maXa) {
+    const now = Date.now();
+    if (!validXaSet || now >= validXaExpiresAt) {
+      const { rows } = await pool.query('SELECT ma_xa FROM xa');
+      validXaSet = new Set(rows.map((r) => String(r.ma_xa).trim()));
+      validXaExpiresAt = now + VALID_XA_TTL_MS;
+    }
+    return validXaSet.has(maXa);
+  }
 
   // 1. Tile ranh giới xã: gồm 3 source-layer ('communes', 'commune_borders', 'commune_labels')
   // Chỉ trừ quota tileLimiter khi cache MISS (phải truy vấn PostGIS).
@@ -45,13 +69,15 @@ function createVectorTilesRouter({ pool, tileLimiter }) {
       if (!isValidZxy(z, x, y, 6, 18)) return res.status(204).end();
 
       const key = `communes:${z}/${x}/${y}`;
-      if (tileCache.has(key)) {
-        const cached = tileCache.get(key);
+      const cached = getCachedTile(key);
+      if (cached !== undefined) {
         if (!cached) return res.status(204).end();
         res.setHeader('Content-Type', 'application/vnd.mapbox-vector-tile');
         res.setHeader('Cache-Control', 'public, max-age=1800');
         return res.send(cached);
       }
+
+      if (tileLimiter && !tileLimiter.enforce(req, res)) return undefined;
 
       const tol = z <= 9 ? 40 : z <= 11 ? 15 : z <= 13 ? 5 : 0;
       const polyExpr = tol > 0
@@ -97,11 +123,14 @@ function createVectorTilesRouter({ pool, tileLimiter }) {
           SELECT ST_AsMVT(q.*, 'commune_labels', 4096, 'geom') AS mvt
           FROM (
             SELECT
-              x.ma_xa,
-              x.ten_xa,
-              ST_AsMVTGeom(ST_Transform(ST_PointOnSurface(x.geom), 3857), bounds.geom3857, 4096, 64, false) AS geom
-            FROM hits x, bounds
-            WHERE ST_PointOnSurface(x.geom) && bounds.geom4326
+              p.ma_xa,
+              p.ten_xa,
+              ST_AsMVTGeom(ST_Transform(p.pt, 3857), bounds.geom3857, 4096, 64, false) AS geom
+            FROM (
+              SELECT x.ma_xa, x.ten_xa, ST_PointOnSurface(x.geom) AS pt
+              FROM hits x
+            ) p, bounds
+            WHERE p.pt && bounds.geom4326
           ) q
           WHERE q.geom IS NOT NULL AND NOT ST_IsEmpty(q.geom)
         )
@@ -109,8 +138,6 @@ function createVectorTilesRouter({ pool, tileLimiter }) {
              || COALESCE((SELECT mvt FROM border_mvt), ''::bytea)
              || COALESCE((SELECT mvt FROM label_mvt), ''::bytea) AS tile
       `;
-
-      if (tileLimiter && !tileLimiter.enforce(req, res)) return undefined;
 
       const { rows } = await pool.query(sql, [z, x, y]);
       const buf = rows[0]?.tile && rows[0].tile.length > 0 ? rows[0].tile : null;
@@ -135,19 +162,21 @@ function createVectorTilesRouter({ pool, tileLimiter }) {
       const y = Number(req.params.y);
       if (!isValidZxy(z, x, y, 8, 19)) return res.status(204).end();
 
-      const maXa = typeof req.query.ma_xa === 'string' && /^\d{3,10}$/.test(req.query.ma_xa.trim())
-        ? req.query.ma_xa.trim()
-        : '';
+      const rawMaXa = typeof req.query.ma_xa === 'string' ? req.query.ma_xa.trim() : '';
+      const maXa = /^\d{3,10}$/.test(rawMaXa) ? rawMaXa : '';
 
       const key = `place:${table}:${maXa || 'all'}:${z}/${x}/${y}`;
-      if (tileCache.has(key)) {
-        const cached = tileCache.get(key);
+      const cached = getCachedTile(key);
+      if (cached !== undefined) {
         if (!cached) return res.status(204).end();
         res.setHeader('Content-Type', 'application/vnd.mapbox-vector-tile');
         res.setHeader('Cache-Control', 'public, max-age=600');
         return res.send(cached);
       }
 
+      if (tileLimiter && !tileLimiter.enforce(req, res)) return undefined;
+
+      if (maXa && !(await isKnownCommune(maXa))) return res.status(204).end();
       if (!(await tableExists(pool, table))) return res.status(204).end();
 
       const isLine = table === 'kx_tuyen' || table === 'tv_tuyen';
@@ -189,8 +218,6 @@ function createVectorTilesRouter({ pool, tileLimiter }) {
         FROM mvtgeom
         WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom)
       `;
-
-      if (tileLimiter && !tileLimiter.enforce(req, res)) return undefined;
 
       const { rows } = await pool.query(sql, params);
       const buf = rows[0]?.tile && rows[0].tile.length > 0 ? rows[0].tile : null;

@@ -17,16 +17,36 @@ const MODULE_TABLES = [
   'lop_phu_rung_nam',
   'de_xuat_hieu_chinh_diem',
   'de_xuat_tuyen',
+  'lich_su_de_xuat',
   'nguoi_dung',
   'lo_cap_nhat_geojson'
 ];
 
+const INTERNAL_TABLES = new Set([
+  'nguoi_dung',
+  'lo_cap_nhat_geojson',
+  'de_xuat_hieu_chinh_diem',
+  'de_xuat_tuyen',
+  'lich_su_de_xuat'
+]);
+
+const DATA_STATUS_TTL_MS = 45 * 1000;
+
 function createSystemRouter({ pool, monitor }) {
   const router = express.Router();
+  let cachedTables = null;
+  let cacheExpiresAt = 0;
+  let inflightPromise = null;
 
-  // Trả về trạng thái sẵn sàng của từng bảng dữ liệu trong schema_v3
-  router.get('/api/system/data-status', async (req, res, next) => {
-    try {
+  async function loadAllTableStatuses() {
+    const now = Date.now();
+    if (cachedTables && now < cacheExpiresAt) {
+      return cachedTables;
+    }
+    if (inflightPromise) {
+      return inflightPromise;
+    }
+    inflightPromise = (async () => {
       const checks = await Promise.all(
         MODULE_TABLES.map(async (tableName) => {
           const exists = await tableExists(pool, tableName);
@@ -36,11 +56,35 @@ function createSystemRouter({ pool, monitor }) {
           return [tableName, { ready: count > 0, table_exists: true, count }];
         })
       );
+      const snapshot = Object.fromEntries(checks);
+      cachedTables = snapshot;
+      cacheExpiresAt = Date.now() + DATA_STATUS_TTL_MS;
+      return snapshot;
+    })().finally(() => {
+      inflightPromise = null;
+    });
+    return inflightPromise;
+  }
 
-      return res.json({
-        database: process.env.DB_NAME || 'DATN_TN',
-        tables: Object.fromEntries(checks)
-      });
+  // Trả về trạng thái sẵn sàng của từng bảng dữ liệu trong schema_v3 (cache RAM 45s)
+  router.get('/api/system/data-status', async (req, res, next) => {
+    try {
+      const fullTables = await loadAllTableStatuses();
+      const isAdmin = req.authUser?.vai_tro === 'quan_tri' || req.userRole === 'quan_tri';
+      if (isAdmin) {
+        return res.json({
+          database: process.env.DB_NAME || 'DATN_TN',
+          tables: fullTables
+        });
+      }
+
+      const publicTables = {};
+      for (const [name, info] of Object.entries(fullTables)) {
+        if (!INTERNAL_TABLES.has(name)) {
+          publicTables[name] = info;
+        }
+      }
+      return res.json({ tables: publicTables });
     } catch (error) {
       return next(error);
     }

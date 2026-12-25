@@ -1,4 +1,4 @@
-const { isValidAdminKey, getConfiguredAdminKey } = require('./security');
+const { isValidAdminKey, getConfiguredAdminKey, isLoopbackAddress } = require('./security');
 const { verifyAuthToken, isSessionActive, getSessionTtlMs } = require('../utils/authToken');
 const { tableExists } = require('../utils/dbHelpers');
 
@@ -14,19 +14,6 @@ const SESSION_ERROR_MESSAGES = Object.freeze({
 
 function getSessionErrorMessage(code) {
   return SESSION_ERROR_MESSAGES[code] || null;
-}
-
-/**
- * Xác định vai trò người dùng hiện tại từ phiên xác thực (nếu có) hoặc header x-user-role (mặc định: giao_vien).
- */
-function resolveUserRole(req) {
-  if (req?.authUser?.vai_tro && USER_ROLES.includes(req.authUser.vai_tro)) {
-    return req.authUser.vai_tro;
-  }
-  const raw = typeof req.headers?.['x-user-role'] === 'string'
-    ? req.headers['x-user-role'].trim().toLowerCase()
-    : '';
-  return USER_ROLES.includes(raw) ? raw : DEFAULT_ROLE;
 }
 
 /**
@@ -54,7 +41,9 @@ function createAttachAuthMiddleware(pool) {
         if (user) {
           if (user.trang_thai !== 'hoat_dong') {
             req.authSessionError = 'ACCOUNT_LOCKED';
-          } else if (payload.sid) {
+          } else if (!payload.sid) {
+            req.authSessionError = 'SESSION_REVOKED';
+          } else {
             const ttlMs = getSessionTtlMs(user.vai_tro);
             if (!user.active_session_id) {
               req.authSessionError = 'SESSION_REVOKED';
@@ -66,26 +55,22 @@ function createAttachAuthMiddleware(pool) {
               req.authUser = user;
               req.authSessionId = payload.sid;
               const lastSeenMs = new Date(user.session_last_seen).getTime();
-              if (
-                req.path !== '/api/auth/session-events'
-                && (!Number.isFinite(lastSeenMs) || Date.now() - lastSeenMs > 60 * 1000)
-              ) {
+              if (!Number.isFinite(lastSeenMs) || Date.now() - lastSeenMs > 60 * 1000) {
                 pool.query(
                   `UPDATE nguoi_dung SET session_last_seen = NOW() WHERE id = $1 AND active_session_id = $2`,
                   [user.id, payload.sid]
                 ).catch(() => {});
               }
             }
-          } else if (!user.active_session_id) {
-            req.authUser = user;
-          } else {
-            req.authSessionError = 'SESSION_REPLACED';
           }
         }
       }
       return next();
     } catch {
-      return next();
+      return res.status(503).json({
+        code: 'DB_UNAVAILABLE',
+        error: 'Cơ sở dữ liệu tạm thời gián đoạn, vui lòng thử lại.'
+      });
     }
   };
 }
@@ -101,8 +86,10 @@ function requireAuthRole(allowedRoles) {
       return next();
     }
 
+    const fromLoopback = !req.socket || isLoopbackAddress(req.socket.remoteAddress);
     if (
       !req.authUser
+      && fromLoopback
       && allowedRoles.includes('quan_tri')
       && getConfiguredAdminKey()
       && isValidAdminKey(req.headers['x-admin-key'])
@@ -125,38 +112,10 @@ function requireAuthRole(allowedRoles) {
   };
 }
 
-/**
- * Middleware phân quyền đơn giản (giữ tương thích unit test cục bộ).
- */
-function requireRole(allowedRoles) {
-  return (req, res, next) => {
-    const role = resolveUserRole(req);
-    if (!allowedRoles.includes(role)) {
-      return res.status(403).json({
-        error: `Vai trò "${role}" không có quyền thực hiện thao tác này.`
-      });
-    }
-
-    if (role === 'quan_tri' && !req.authUser) {
-      if (!getConfiguredAdminKey()) {
-        return res.status(503).json({ error: 'Máy chủ chưa cấu hình ADMIN_SECRET_KEY.' });
-      }
-      if (!isValidAdminKey(req.headers['x-admin-key'])) {
-        return res.status(401).json({ error: 'Vai trò quản trị yêu cầu header x-admin-key hợp lệ.' });
-      }
-    }
-
-    req.userRole = role;
-    next();
-  };
-}
-
 module.exports = {
   USER_ROLES,
   DEFAULT_ROLE,
   getSessionErrorMessage,
-  resolveUserRole,
   createAttachAuthMiddleware,
-  requireAuthRole,
-  requireRole
+  requireAuthRole
 };

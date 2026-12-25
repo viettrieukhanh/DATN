@@ -30,7 +30,9 @@ function isAllowedOrigin(origin, req) {
     return false;
   }
 
-  const requestHost = (req?.get?.('x-forwarded-host') || req?.get?.('host') || '').split(',')[0].trim();
+  const fromLoopback = !req?.socket || isLoopbackAddress(req.socket.remoteAddress);
+  const forwardedHost = fromLoopback ? req?.get?.('x-forwarded-host') : '';
+  const requestHost = (forwardedHost || req?.get?.('host') || '').split(',')[0].trim();
   if (requestHost && parsedOrigin.host === requestHost) {
     return true;
   }
@@ -48,20 +50,15 @@ function isAllowedOrigin(origin, req) {
 }
 
 function createCorsMiddleware() {
-  return (req, res, next) => {
-    const middleware = cors({
-      origin: (origin, callback) => {
-        if (isAllowedOrigin(origin, req)) {
-          return callback(null, true);
-        }
-        return callback(null, false);
-      },
+  return cors((req, callback) => {
+    const origin = req.headers?.origin;
+    callback(null, {
+      origin: isAllowedOrigin(origin, req),
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-key', 'x-user-role', 'X-Requested-With']
+      allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-key', 'X-Requested-With']
     });
-    return middleware(req, res, next);
-  };
+  });
 }
 
 function securityHeaders(req, res, next) {
@@ -86,22 +83,6 @@ function isValidAdminKey(rawKey) {
   if (candidate.length === 0 || candidate.length !== expected.length) return false;
 
   return crypto.timingSafeEqual(candidate, expected);
-}
-
-function requireAdminKey(req, res, next) {
-  if (!getConfiguredAdminKey()) {
-    return res.status(503).json({
-      error: 'Máy chủ chưa cấu hình ADMIN_SECRET_KEY.'
-    });
-  }
-
-  const rawKey = req.headers['x-admin-key'];
-  if (!isValidAdminKey(rawKey)) {
-    return res.status(401).json({
-      error: 'Yêu cầu quyền quản trị: Vui lòng cung cấp Admin Key hợp lệ trong header x-admin-key.'
-    });
-  }
-  next();
 }
 
 function isLoopbackAddress(addr) {
@@ -139,16 +120,16 @@ function createRateLimiter({ windowMs, maxAttempts, message, name = 'default' })
         attempts.delete(key);
       }
     }
-    if (attempts.size > MAX_ENTRIES) {
-      attempts.clear();
+    while (attempts.size > MAX_ENTRIES) {
+      attempts.delete(attempts.keys().next().value);
     }
     for (const [key, ts] of warnTimestamps.entries()) {
       if (now - ts > WARN_COOLDOWN_MS) {
         warnTimestamps.delete(key);
       }
     }
-    if (warnTimestamps.size > MAX_ENTRIES) {
-      warnTimestamps.clear();
+    while (warnTimestamps.size > MAX_ENTRIES) {
+      warnTimestamps.delete(warnTimestamps.keys().next().value);
     }
   }
 
@@ -217,7 +198,7 @@ module.exports = {
   securityHeaders,
   getConfiguredAdminKey,
   isValidAdminKey,
-  requireAdminKey,
+  isLoopbackAddress,
   getClientIp,
   createRateLimiter
 };

@@ -19,6 +19,7 @@ const TIFF_TYPE_SIZE = {
   12: 8 // DOUBLE
 };
 
+const MISSING_RETRY_MS = 30 * 1000;
 const rasterCache = new Map();
 const sharedFloatBuf = Buffer.allocUnsafe(4);
 
@@ -79,11 +80,17 @@ function readDoubleArrayTag(fd, type, count, entryBuf) {
  */
 function openGeoTiff(filePath) {
   if (rasterCache.has(filePath)) {
-    return rasterCache.get(filePath);
+    const cached = rasterCache.get(filePath);
+    if (cached && cached.retryAt !== undefined) {
+      if (Date.now() < cached.retryAt) return null;
+      rasterCache.delete(filePath);
+    } else {
+      return cached;
+    }
   }
 
   if (!fs.existsSync(filePath)) {
-    rasterCache.set(filePath, null);
+    rasterCache.set(filePath, { value: null, retryAt: Date.now() + MISSING_RETRY_MS });
     return null;
   }
 

@@ -7,6 +7,7 @@ const {
   ALL_PLACE_TABLES,
   normalizeTableName,
   normalizeViText,
+  escapeLikePattern,
   buildUnaccentSqlExpr,
   buildValidNameCondition,
   buildNameExpr
@@ -89,7 +90,8 @@ function createPlacesRouter({ pool, searchLimiter }) {
 
       const { rows } = await pool.query(sql, params);
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=30');
+      res.setHeader('Cache-Control', 'private, max-age=30');
+      res.setHeader('Vary', 'Authorization');
       return res.json(rows[0].geojson);
     } catch (error) {
       return next(error);
@@ -141,28 +143,29 @@ function createPlacesRouter({ pool, searchLimiter }) {
 
       const isAuthed = Boolean(req.authUser);
       const qStr = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-      if (!isAuthed && qStr.length < 2) {
+      const normalizedQ = normalizeViText(qStr);
+      if (!isAuthed && normalizedQ.replace(/[%_\s]+/g, '').length < 2) {
         return res.status(400).json({ error: 'Vui lòng nhập ít nhất 2 ký tự để tìm kiếm.' });
       }
 
-      const conditions = [];
       const params = [];
+      const branchConds = ['t.geom IS NOT NULL', buildValidNameCondition('t')];
       if (req.query.ma_xa && isAuthed) {
         params.push(String(req.query.ma_xa).trim());
-        conditions.push(`u.ma_xa = $${params.length}`);
+        branchConds.push(`t.maxa = $${params.length}`);
       }
-      if (qStr) {
-        const normalizedQ = normalizeViText(qStr);
-        if (normalizedQ) {
-          params.push(`%${normalizedQ}%`);
-          conditions.push(`${buildUnaccentSqlExpr('u.ten_dia_danh')} LIKE $${params.length}`);
-        }
+      if (normalizedQ) {
+        params.push(`%${escapeLikePattern(normalizedQ)}%`);
+        branchConds.push(`${buildUnaccentSqlExpr('t.tendiadanh')} LIKE $${params.length} ESCAPE '\\'`);
       }
 
       const maxLimit = isAuthed ? 2000 : 12;
-      const limit = Math.min(Math.max(Number(req.query.limit) || (isAuthed ? 200 : 6), 1), maxLimit);
+      const rawLimit = Number(req.query.limit);
+      const parsedLimit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.trunc(rawLimit) : (isAuthed ? 200 : 6);
+      const limit = Math.min(Math.max(parsedLimit, 1), maxLimit);
       params.push(limit);
 
+      const branchWhere = branchConds.join(' AND ');
       const unions = existing.map(
         (t) => isAuthed
           ? `
@@ -170,28 +173,37 @@ function createPlacesRouter({ pool, searchLimiter }) {
                    ${buildNameExpr('t')} AS ten_dia_danh,
                    t.danhtuchung AS danh_tu_chung,
                    t.madoituong AS ma_doi_tuong,
-                   ST_AsGeoJSON(t.geom, 8)::jsonb AS geometry
+                   t.geom
             FROM "${t}" t
-            WHERE t.geom IS NOT NULL AND ${buildValidNameCondition('t')}
+            WHERE ${branchWhere}
           `
           : `
             SELECT t.id, '${t}'::text AS source_table, t.maxa AS ma_xa,
                    ${buildNameExpr('t')} AS ten_dia_danh,
-                   ST_AsGeoJSON(t.geom, 5)::jsonb AS geometry
+                   t.geom
             FROM "${t}" t
-            WHERE t.geom IS NOT NULL AND ${buildValidNameCondition('t')}
+            WHERE ${branchWhere}
           `
       );
 
-      const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+      const geomSelect = isAuthed
+        ? 'ST_AsGeoJSON(u.geom, 8)::jsonb AS geometry'
+        : 'ST_AsGeoJSON(u.geom, 5)::jsonb AS geometry';
       const result = await pool.query(
         `
-          SELECT u.*, x.ten_xa
-          FROM (${unions.join(' UNION ALL ')}) u
+          WITH top_rows AS (
+            ${unions.join(' UNION ALL ')}
+            ORDER BY ten_dia_danh ASC
+            LIMIT $${params.length}
+          )
+          SELECT ${isAuthed
+            ? 'u.id, u.source_table, u.ma_xa, u.nhom_lop, u.ten_dia_danh, u.danh_tu_chung, u.ma_doi_tuong,'
+            : 'u.id, u.source_table, u.ma_xa, u.ten_dia_danh,'}
+                 ${geomSelect},
+                 x.ten_xa
+          FROM top_rows u
           LEFT JOIN xa x ON x.ma_xa = u.ma_xa
-          ${whereClause}
           ORDER BY u.ten_dia_danh ASC
-          LIMIT $${params.length}
         `,
         params
       );
@@ -213,56 +225,66 @@ function createPlacesRouter({ pool, searchLimiter }) {
 
       const isAuthed = Boolean(req.authUser);
       const qStr = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-      if (!isAuthed && qStr.length < 2) {
+      const normalizedQ = normalizeViText(qStr);
+      if (!isAuthed && normalizedQ.replace(/[%_\s]+/g, '').length < 2) {
         return res.status(400).json({ error: 'Vui lòng nhập ít nhất 2 ký tự để tìm kiếm.' });
       }
 
-      const conditions = [];
       const params = [];
+      const branchConds = ['t.geom IS NOT NULL', buildValidNameCondition('t')];
       if (req.query.ma_xa && isAuthed) {
         params.push(String(req.query.ma_xa).trim());
-        conditions.push(`u.ma_xa = $${params.length}`);
+        branchConds.push(`t.maxa = $${params.length}`);
       }
-      if (qStr) {
-        const normalizedQ = normalizeViText(qStr);
-        if (normalizedQ) {
-          params.push(`%${normalizedQ}%`);
-          conditions.push(`${buildUnaccentSqlExpr('u.ten_tuyen')} LIKE $${params.length}`);
-        }
+      if (normalizedQ) {
+        params.push(`%${escapeLikePattern(normalizedQ)}%`);
+        branchConds.push(`${buildUnaccentSqlExpr('t.tendiadanh')} LIKE $${params.length} ESCAPE '\\'`);
       }
 
       const maxLimit = isAuthed ? 1000 : 12;
-      const limit = Math.min(Math.max(Number(req.query.limit) || (isAuthed ? 200 : 6), 1), maxLimit);
+      const rawLimit = Number(req.query.limit);
+      const parsedLimit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.trunc(rawLimit) : (isAuthed ? 200 : 6);
+      const limit = Math.min(Math.max(parsedLimit, 1), maxLimit);
       params.push(limit);
 
+      const branchWhere = branchConds.join(' AND ');
       const unions = existing.map(
         (t) => isAuthed
           ? `
             SELECT t.id, '${t}'::text AS source_table, t.maxa AS ma_xa, t.nhomdoituong AS nhom_lop,
                    ${buildNameExpr('t')} AS ten_tuyen,
                    t.shape_length AS chieu_dai_m,
-                   ST_AsGeoJSON(ST_SimplifyPreserveTopology(t.geom, ${SIMPLIFY_LINE_TOL}), 6)::jsonb AS geometry
+                   t.geom
             FROM "${t}" t
-            WHERE t.geom IS NOT NULL AND ${buildValidNameCondition('t')}
+            WHERE ${branchWhere}
           `
           : `
             SELECT t.id, '${t}'::text AS source_table, t.maxa AS ma_xa,
                    ${buildNameExpr('t')} AS ten_tuyen,
-                   ST_AsGeoJSON(ST_SimplifyPreserveTopology(t.geom, 0.0005), 5)::jsonb AS geometry
+                   t.geom
             FROM "${t}" t
-            WHERE t.geom IS NOT NULL AND ${buildValidNameCondition('t')}
+            WHERE ${branchWhere}
           `
       );
 
-      const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+      const geomSelect = isAuthed
+        ? `ST_AsGeoJSON(ST_SimplifyPreserveTopology(u.geom, ${SIMPLIFY_LINE_TOL}), 6)::jsonb AS geometry`
+        : 'ST_AsGeoJSON(ST_SimplifyPreserveTopology(u.geom, 0.0005), 5)::jsonb AS geometry';
       const result = await pool.query(
         `
-          SELECT u.*, x.ten_xa
-          FROM (${unions.join(' UNION ALL ')}) u
+          WITH top_rows AS (
+            ${unions.join(' UNION ALL ')}
+            ORDER BY ten_tuyen ASC
+            LIMIT $${params.length}
+          )
+          SELECT ${isAuthed
+            ? 'u.id, u.source_table, u.ma_xa, u.nhom_lop, u.ten_tuyen, u.chieu_dai_m,'
+            : 'u.id, u.source_table, u.ma_xa, u.ten_tuyen,'}
+                 ${geomSelect},
+                 x.ten_xa
+          FROM top_rows u
           LEFT JOIN xa x ON x.ma_xa = u.ma_xa
-          ${whereClause}
           ORDER BY u.ten_tuyen ASC
-          LIMIT $${params.length}
         `,
         params
       );
@@ -304,11 +326,11 @@ function createPlacesRouter({ pool, searchLimiter }) {
       if (qStr) {
         const normalizedQ = normalizeViText(qStr);
         if (normalizedQ) {
-          params.push(`%${normalizedQ}%`);
+          params.push(`%${escapeLikePattern(normalizedQ)}%`);
           conditions.push(
-            `(${buildUnaccentSqlExpr('t.tendiadanh')} LIKE $${params.length}`
-            + ` OR ${buildUnaccentSqlExpr('x.ten_xa')} LIKE $${params.length}`
-            + ` OR ${buildUnaccentSqlExpr('t.danhtuchung')} LIKE $${params.length})`
+            `(${buildUnaccentSqlExpr('t.tendiadanh')} LIKE $${params.length} ESCAPE '\\'`
+            + ` OR ${buildUnaccentSqlExpr('x.ten_xa')} LIKE $${params.length} ESCAPE '\\'`
+            + ` OR ${buildUnaccentSqlExpr('t.danhtuchung')} LIKE $${params.length} ESCAPE '\\')`
           );
         }
       }
@@ -351,29 +373,6 @@ function createPlacesRouter({ pool, searchLimiter }) {
         has_more: offset + dataRes.rows.length < total,
         data: dataRes.rows
       });
-    } catch (error) {
-      return next(error);
-    }
-  });
-
-  // Giữ khung xác nhận cho bảng đề xuất/xác nhận sẽ bổ sung ở bước tiếp theo
-  router.post('/api/places/points/:id/verify', requireAuthRole(['dia_chinh', 'quan_tri']), async (req, res, next) => {
-    try {
-      if (!(await tableExists(pool, 'dia_danh_diem'))) {
-        return res.status(503).json(buildPendingDataResponse('dia_danh_diem', 'Chưa tạo bảng lưu trạng thái xác nhận điểm.'));
-      }
-      return res.status(501).json({ error: 'Chức năng xác nhận điểm trên 7 bảng sẽ cập nhật cùng hàng đợi kiểm duyệt.' });
-    } catch (error) {
-      return next(error);
-    }
-  });
-
-  router.post('/api/places/lines/:id/verify', requireAuthRole(['dia_chinh', 'quan_tri']), async (req, res, next) => {
-    try {
-      if (!(await tableExists(pool, 'dia_danh_tuyen'))) {
-        return res.status(503).json(buildPendingDataResponse('dia_danh_tuyen', 'Chưa tạo bảng lưu trạng thái xác nhận tuyến.'));
-      }
-      return res.status(501).json({ error: 'Chức năng xác nhận tuyến trên 7 bảng sẽ cập nhật cùng hàng đợi kiểm duyệt.' });
     } catch (error) {
       return next(error);
     }

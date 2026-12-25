@@ -243,7 +243,9 @@ export const PlaceListDrawer: React.FC<PlaceListDrawerProps> = ({ layer, onClose
       if (err instanceof DOMException && err.name === 'AbortError') return;
       setActionError(err instanceof Error ? err.message : 'Không kết nối được API.');
     } finally {
-      setJumpingId(null);
+      if (featureAbortRef.current === controller) {
+        setJumpingId(null);
+      }
     }
   };
 

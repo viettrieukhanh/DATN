@@ -31,8 +31,8 @@ function createServerMonitor() {
 
   function middleware(req, res, next) {
     const rawPath = (req.originalUrl || req.url || '').split('?')[0];
-    // Bỏ qua ping health nội bộ, SSE phiên và endpoint tự xem status để log không bị nhiễu
-    if (rawPath === '/health' || rawPath === '/api/admin/server-status' || rawPath === '/api/auth/session-events') {
+    // Bỏ qua ping health nội bộ và endpoint tự xem status để log không bị nhiễu
+    if (rawPath === '/health' || rawPath === '/api/admin/server-status') {
       return next();
     }
 

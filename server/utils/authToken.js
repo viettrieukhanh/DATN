@@ -1,5 +1,8 @@
 const crypto = require('crypto');
+const { promisify } = require('util');
 
+const scryptAsync = promisify(crypto.scrypt);
+const MAX_PASSWORD_LENGTH = 128;
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const STANDARD_SESSION_IDLE_TTL_MS = 10 * 60 * 1000;
 const STRICT_SINGLE_SESSION_ROLES = Object.freeze(['quan_tri', 'quan_ly']);
@@ -26,25 +29,30 @@ function getTokenSecret() {
 }
 
 /**
- * Băm mật khẩu bằng scrypt (có salt ngẫu nhiên 16 byte), không cần cài thư viện ngoài.
+ * Băm mật khẩu bất đồng bộ bằng scrypt (salt ngẫu nhiên 16 byte), giới hạn <= 128 ký tự tránh nghẽn event loop.
  */
-function hashPassword(plainPassword) {
+async function hashPassword(plainPassword) {
+  const pwd = String(plainPassword ?? '');
+  if (pwd.length > MAX_PASSWORD_LENGTH) {
+    throw Object.assign(new Error(`Mật khẩu không được vượt quá ${MAX_PASSWORD_LENGTH} ký tự.`), { statusCode: 400 });
+  }
   const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(String(plainPassword), salt, 64).toString('hex');
-  return `${salt}:${derived}`;
+  const derivedBuf = await scryptAsync(pwd, salt, 64);
+  return `${salt}:${derivedBuf.toString('hex')}`;
 }
 
 /**
- * Đối chiếu mật khẩu an toàn thời gian hằng (timingSafeEqual).
+ * Đối chiếu mật khẩu bất đồng bộ an toàn thời gian hằng (timingSafeEqual).
  */
-function verifyPassword(plainPassword, storedHash) {
+async function verifyPassword(plainPassword, storedHash) {
   if (typeof plainPassword !== 'string' || typeof storedHash !== 'string') return false;
+  if (plainPassword.length === 0 || plainPassword.length > MAX_PASSWORD_LENGTH) return false;
   const parts = storedHash.split(':');
   if (parts.length !== 2) return false;
   const [salt, expectedHex] = parts;
   if (!salt || !expectedHex) return false;
 
-  const derived = crypto.scryptSync(plainPassword, salt, 64);
+  const derived = await scryptAsync(plainPassword, salt, 64);
   const expected = Buffer.from(expectedHex, 'hex');
   if (derived.length !== expected.length) return false;
   return crypto.timingSafeEqual(derived, expected);
@@ -54,15 +62,18 @@ function base64UrlEncode(buf) {
   return Buffer.from(buf).toString('base64url');
 }
 
-function signAuthToken(user, sessionId = null) {
+function signAuthToken(user, sessionId) {
   const secret = getTokenSecret();
   if (!secret) throw new Error('Thiếu khóa ký token (ADMIN_SECRET_KEY hoặc AUTH_TOKEN_SECRET).');
+  if (typeof sessionId !== 'string' || !sessionId.trim()) {
+    throw new Error('Thiếu mã phiên (sid) khi cấp token.');
+  }
   const payload = {
     sub: user.id,
     username: user.username,
     role: user.vai_tro,
     name: user.ho_ten,
-    ...(sessionId ? { sid: sessionId } : {}),
+    sid: sessionId.trim(),
     exp: Date.now() + TOKEN_TTL_MS
   };
   const body = base64UrlEncode(JSON.stringify(payload));
@@ -95,6 +106,7 @@ function verifyAuthToken(token) {
 }
 
 module.exports = {
+  MAX_PASSWORD_LENGTH,
   TOKEN_TTL_MS,
   STANDARD_SESSION_IDLE_TTL_MS,
   STRICT_SINGLE_SESSION_ROLES,

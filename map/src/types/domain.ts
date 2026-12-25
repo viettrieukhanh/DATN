@@ -62,7 +62,6 @@ export type PlaceGroup =
 
 export interface PlaceLayerMeta {
   label: string;
-  note?: string;
   color: string;
   textColor: string;
   haloColor: string;
@@ -71,8 +70,6 @@ export interface PlaceLayerMeta {
   minZoom: number;
   labelMinZoom: number;
 }
-
-export type VerificationStatus = 'chua_xac_nhan' | 'da_xac_nhan' | 'can_chinh_sua';
 
 export type ProposalAction = 'them' | 'sua' | 'xoa';
 export type ProposalStatus = 'cho_xu_ly' | 'dang_xu_ly' | 'da_xu_ly' | 'tu_choi';
@@ -116,6 +113,8 @@ export interface ProposalRecord {
   geom_moi: GeoJSON.Geometry | null;
 }
 
+export const FOREST_YEARS = [2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025] as const;
+
 export interface ProposalHistoryRecord {
   id: number;
   proposal_id: number | null;
@@ -133,6 +132,8 @@ export interface ProposalHistoryRecord {
   nguoi_gui: string;
   nguoi_xu_ly: string | null;
   nguoi_duyet_lo: string | null;
+  lng?: number | null;
+  lat?: number | null;
   ngay_gui: string;
   ngay_xu_ly: string | null;
   ngay_luu_tru: string;
@@ -175,11 +176,6 @@ export interface GeoPointGeometry {
   coordinates: [number, number];
 }
 
-export interface GeoMultiPolygonGeometry {
-  type: 'MultiPolygon' | 'Polygon';
-  coordinates: unknown;
-}
-
 export interface ProvinceSummary {
   ma_tinh: string;
   ten_tinh: string;
@@ -199,28 +195,6 @@ export interface CommuneSummary {
   do_cao_max?: number | string | null;
   do_doc_tb?: number | string | null;
   pct_doc_cao?: number | string | null;
-}
-
-export interface CommuneFeatureProperties {
-  ma_xa: string;
-  ma_tinh: string;
-  ten_xa: string;
-  dien_tich_km2: number | string;
-  tru_so?: string | null;
-  sap_nhap_tu?: string | null;
-  centroid?: GeoPointGeometry | null;
-}
-
-export interface CommuneFeature {
-  type: 'Feature';
-  id?: string | number;
-  properties: CommuneFeatureProperties;
-  geometry: GeoMultiPolygonGeometry;
-}
-
-export interface CommuneFeatureCollection {
-  type: 'FeatureCollection';
-  features: CommuneFeature[];
 }
 
 export interface TableStatusItem {
@@ -332,14 +306,4 @@ export const PLACE_LAYER_META: Record<PlaceGroup, PlaceLayerMeta> = {
     minZoom: 8.5,
     labelMinZoom: 11
   }
-};
-
-export const PLACE_GROUP_LABEL: Record<PlaceGroup, string> = {
-  hanh_chinh: PLACE_LAYER_META.hanh_chinh.label,
-  dan_cu: PLACE_LAYER_META.dan_cu.label,
-  sv_diem: PLACE_LAYER_META.sv_diem.label,
-  tv_diem: PLACE_LAYER_META.tv_diem.label,
-  kx_diem: PLACE_LAYER_META.kx_diem.label,
-  kx_tuyen: PLACE_LAYER_META.kx_tuyen.label,
-  tv_tuyen: PLACE_LAYER_META.tv_tuyen.label
 };

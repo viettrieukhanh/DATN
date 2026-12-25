@@ -46,6 +46,7 @@ async function cleanRuntime() {
 
   try {
     console.log('\n[1/4] Bang thao tac nguoi dung:');
+    const existingRuntimeTables = [];
     for (const table of RUNTIME_TABLES) {
       const regRes = await pool.query('SELECT to_regclass($1) AS tbl', [`public.${table}`]);
       if (!regRes.rows[0]?.tbl) {
@@ -54,12 +55,17 @@ async function cleanRuntime() {
       }
       const cntRes = await pool.query(`SELECT COUNT(*)::int AS cnt FROM "${table}"`);
       const count = cntRes.rows[0]?.cnt ?? 0;
+      existingRuntimeTables.push({ table, count });
       if (dryRun) {
         console.log(`  - [DRY-RUN] ${table}: ${count} ban ghi se bi xoa`);
-      } else {
-        await pool.query(`TRUNCATE TABLE "${table}" RESTART IDENTITY CASCADE`);
-        console.log(`  - ${table}: da xoa ${count} ban ghi & reset ID`);
-        vacuumTargets.push(table);
+      }
+    }
+    if (!dryRun && existingRuntimeTables.length > 0) {
+      const tableListSql = existingRuntimeTables.map((item) => `"${item.table}"`).join(', ');
+      await pool.query(`TRUNCATE TABLE ${tableListSql} RESTART IDENTITY`);
+      for (const item of existingRuntimeTables) {
+        console.log(`  - ${item.table}: da xoa ${item.count} ban ghi & reset ID`);
+        vacuumTargets.push(item.table);
       }
     }
 

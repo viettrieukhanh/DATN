@@ -2,6 +2,11 @@ const express = require('express');
 const { tableExists } = require('../utils/dbHelpers');
 
 const MAX_CACHE_ENTRIES = 400;
+const contoursTileCache = new Map();
+
+function invalidateContoursCache() {
+  contoursTileCache.clear();
+}
 
 function getSimplifyTolerance(z) {
   if (z <= 10) return 60;
@@ -17,8 +22,6 @@ function getSimplifyTolerance(z) {
  */
 function createContoursRouter({ pool, tileLimiter }) {
   const router = express.Router();
-  const tileCache = new Map();
-  let tableReady = null;
 
   router.get('/tiles/contours/:z/:x/:y.pbf', async (req, res, next) => {
     try {
@@ -36,20 +39,21 @@ function createContoursRouter({ pool, tileLimiter }) {
         return res.status(204).end();
       }
 
-      if (tableReady === null || tableReady === false) {
-        tableReady = await tableExists(pool, 'duong_dong_muc');
-      }
-      if (!tableReady) {
-        return res.status(204).end();
-      }
-
       const key = `${z}/${x}/${y}`;
-      if (tileCache.has(key)) {
-        const cached = tileCache.get(key);
+      if (contoursTileCache.has(key)) {
+        const cached = contoursTileCache.get(key);
+        contoursTileCache.delete(key);
+        contoursTileCache.set(key, cached);
         if (!cached) return res.status(204).end();
         res.setHeader('Content-Type', 'application/vnd.mapbox-vector-tile');
         res.setHeader('Cache-Control', 'public, max-age=3600');
         return res.send(cached);
+      }
+
+      if (tileLimiter && !tileLimiter.enforce(req, res)) return undefined;
+
+      if (!(await tableExists(pool, 'duong_dong_muc'))) {
+        return res.status(204).end();
       }
 
       const majorOnly = z < 12;
@@ -112,16 +116,16 @@ function createContoursRouter({ pool, tileLimiter }) {
              || COALESCE((SELECT mvt FROM label_mvt), ''::bytea) AS tile
       `;
 
-      if (tileLimiter && !tileLimiter.enforce(req, res)) return undefined;
-
       const { rows } = await pool.query(sql, [z, x, y]);
       const tileBuf = rows[0]?.tile && rows[0].tile.length > 0 ? rows[0].tile : null;
 
-      if (tileCache.size >= MAX_CACHE_ENTRIES) {
-        const oldestKey = tileCache.keys().next().value;
-        tileCache.delete(oldestKey);
+      if (contoursTileCache.has(key)) {
+        contoursTileCache.delete(key);
+      } else if (contoursTileCache.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = contoursTileCache.keys().next().value;
+        contoursTileCache.delete(oldestKey);
       }
-      tileCache.set(key, tileBuf);
+      contoursTileCache.set(key, tileBuf);
 
       if (!tileBuf) {
         return res.status(204).end();
@@ -137,4 +141,4 @@ function createContoursRouter({ pool, tileLimiter }) {
   return router;
 }
 
-module.exports = { createContoursRouter };
+module.exports = { createContoursRouter, invalidateContoursCache };

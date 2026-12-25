@@ -6,8 +6,10 @@ function createTerrainRouter({ pool } = {}) {
 
   router.get('/api/terrain/elevation', async (req, res, next) => {
     try {
-      const lng = Number(req.query.lng);
-      const lat = Number(req.query.lat);
+      const rawLng = typeof req.query.lng === 'string' ? req.query.lng.trim() : '';
+      const rawLat = typeof req.query.lat === 'string' ? req.query.lat.trim() : '';
+      const lng = rawLng !== '' ? Number(rawLng) : NaN;
+      const lat = rawLat !== '' ? Number(rawLat) : NaN;
       if (!Number.isFinite(lng) || !Number.isFinite(lat) || lng < -180 || lng > 180 || lat < -90 || lat > 90) {
         return res.status(400).json({ error: 'Tham số lng và lat phải là tọa độ WGS84 hợp lệ.' });
       }

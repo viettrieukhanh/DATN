@@ -10,10 +10,8 @@ const { tableExists, buildPendingDataResponse } = require('../utils/dbHelpers');
 
 const STAGING_DIR = path.join(__dirname, '..', 'uploads_staging');
 
-function ensureStagingDir() {
-  if (!fs.existsSync(STAGING_DIR)) {
-    fs.mkdirSync(STAGING_DIR, { recursive: true });
-  }
+async function ensureStagingDir() {
+  await fs.promises.mkdir(STAGING_DIR, { recursive: true });
 }
 
 function safeResolveStagedFile(storedFile) {
@@ -25,58 +23,51 @@ function safeResolveStagedFile(storedFile) {
   return full;
 }
 
-function safeDeleteStagedFile(storedFile) {
+async function safeDeleteStagedFile(storedFile) {
   if (!storedFile) return false;
   try {
     const full = safeResolveStagedFile(storedFile);
-    if (fs.existsSync(full)) {
-      fs.unlinkSync(full);
-      return true;
-    }
+    await fs.promises.unlink(full);
+    return true;
   } catch {
     // Bỏ qua lỗi xóa file tạm để không làm gián đoạn phản hồi giao dịch đã thành công
+    return false;
   }
-  return false;
 }
 
-async function archiveApprovedProposals(pool, sourceTable, batchId, approverName) {
+async function archiveApprovedProposals(client, pool, sourceTable, batchId, approverName, batchCreatedAt) {
   const isLine = isLineTable(sourceTable);
   const proposalTable = isLine ? 'de_xuat_tuyen' : 'de_xuat_hieu_chinh_diem';
   const loaiDeXuat = isLine ? 'lines' : 'points';
-  if (typeof pool.connect !== 'function') return 0;
   if (!(await tableExists(pool, proposalTable)) || !(await tableExists(pool, 'lich_su_de_xuat'))) {
     return 0;
   }
 
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const insRes = await client.query(
-      `INSERT INTO lich_su_de_xuat (
-         proposal_id, loai_de_xuat, source_table, object_id, loai_thao_tac, ma_xa,
-         ten_hien_thi, du_lieu_cu, du_lieu_moi, ket_qua, batch_id, ghi_chu,
-         ly_do_tu_choi, nguoi_gui, nguoi_xu_ly, nguoi_duyet_lo, ngay_gui, ngay_xu_ly
-       )
-       SELECT id, $1, source_table, object_id, loai_thao_tac, ma_xa,
-              ten_hien_thi, du_lieu_cu, du_lieu_moi, 'da_cap_nhat', $2, ghi_chu,
-              NULL, nguoi_gui, nguoi_xu_ly, $3, ngay_tao, ngay_cap_nhat
-       FROM ${proposalTable}
-       WHERE source_table = $4 AND trang_thai IN ('dang_xu_ly', 'da_xu_ly')`,
-      [loaiDeXuat, batchId, approverName, sourceTable]
-    );
-    const delRes = await client.query(
-      `DELETE FROM ${proposalTable}
-       WHERE source_table = $1 AND trang_thai IN ('dang_xu_ly', 'da_xu_ly')`,
-      [sourceTable]
-    );
-    await client.query('COMMIT');
-    return Number(delRes.rowCount || insRes.rowCount || 0);
-  } catch (error) {
-    await client.query('ROLLBACK');
-    throw error;
-  } finally {
-    client.release();
-  }
+  const insRes = await client.query(
+    `INSERT INTO lich_su_de_xuat (
+       proposal_id, loai_de_xuat, source_table, object_id, loai_thao_tac, ma_xa,
+       ten_hien_thi, du_lieu_cu, du_lieu_moi, ket_qua, batch_id, ghi_chu,
+       ly_do_tu_choi, nguoi_gui_id, nguoi_gui, nguoi_xu_ly, nguoi_duyet_lo,
+       lng, lat, ngay_gui, ngay_xu_ly
+     )
+     SELECT id, $1, source_table, object_id, loai_thao_tac, ma_xa,
+            ten_hien_thi, du_lieu_cu, du_lieu_moi, 'da_cap_nhat', $2, ghi_chu,
+            NULL, nguoi_gui_id, nguoi_gui, nguoi_xu_ly, $3,
+            ST_X(ST_PointOnSurface(COALESCE(geom_moi, geom_cu))),
+            ST_Y(ST_PointOnSurface(COALESCE(geom_moi, geom_cu))),
+            ngay_tao, ngay_cap_nhat
+     FROM ${proposalTable}
+     WHERE source_table = $4
+       AND (trang_thai = 'da_xu_ly' OR (trang_thai = 'dang_xu_ly' AND ngay_cap_nhat <= $5))`,
+    [loaiDeXuat, batchId, approverName, sourceTable, batchCreatedAt]
+  );
+  const delRes = await client.query(
+    `DELETE FROM ${proposalTable}
+     WHERE source_table = $1
+       AND (trang_thai = 'da_xu_ly' OR (trang_thai = 'dang_xu_ly' AND ngay_cap_nhat <= $2))`,
+    [sourceTable, batchCreatedAt]
+  );
+  return Number(delRes.rowCount || insRes.rowCount || 0);
 }
 
 /**
@@ -133,6 +124,7 @@ function createAdminImportRouter({ pool, adminWriteLimiter }) {
     requireAuthRole(['bien_tap', 'quan_tri']),
     largeJson,
     async (req, res, next) => {
+      let storedFile = null;
       try {
         if (!(await tableExists(pool, 'lo_cap_nhat_geojson'))) {
           return res.status(503).json(buildPendingDataResponse('lo_cap_nhat_geojson'));
@@ -150,9 +142,9 @@ function createAdminImportRouter({ pool, adminWriteLimiter }) {
           });
         }
 
-        ensureStagingDir();
-        const storedFile = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}_${targetTable}.geojson`;
-        fs.writeFileSync(safeResolveStagedFile(storedFile), JSON.stringify(geojson), 'utf8');
+        await ensureStagingDir();
+        storedFile = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}_${targetTable}.geojson`;
+        await fs.promises.writeFile(safeResolveStagedFile(storedFile), JSON.stringify(geojson), 'utf8');
 
         const safeFileName = path.basename(String(rawFileName || `${targetTable}.geojson`)).slice(0, 255);
         const ghiChu = typeof rawNote === 'string' ? rawNote.trim().slice(0, 1000) : null;
@@ -177,8 +169,10 @@ function createAdminImportRouter({ pool, adminWriteLimiter }) {
             senderName
           ]
         );
+        storedFile = null;
         return res.status(201).json({ success: true, data: rows[0] });
       } catch (error) {
+        if (storedFile) await safeDeleteStagedFile(storedFile);
         if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
         return next(error);
       }
@@ -232,10 +226,16 @@ function createAdminImportRouter({ pool, adminWriteLimiter }) {
           return res.status(404).json({ error: 'Không tìm thấy lô cập nhật.' });
         }
         const filePath = safeResolveStagedFile(batch.stored_file);
-        if (!fs.existsSync(filePath)) {
-          return res.status(404).json({ error: 'File GeoJSON tạm của lô này đã được xóa sau khi phê duyệt hoặc từ chối.' });
+        let rawText;
+        try {
+          rawText = await fs.promises.readFile(filePath, 'utf8');
+        } catch (err) {
+          if (err && err.code === 'ENOENT') {
+            return res.status(404).json({ error: 'File GeoJSON tạm của lô này đã được xóa sau khi phê duyệt hoặc từ chối.' });
+          }
+          throw err;
         }
-        const geojson = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        const geojson = JSON.parse(rawText);
         const { stored_file: _storedFile, ...safeBatch } = batch;
         return res.json({ ready: true, batch: safeBatch, geojson });
       } catch (error) {
@@ -245,47 +245,92 @@ function createAdminImportRouter({ pool, adminWriteLimiter }) {
     }
   );
 
-  // Cán bộ quản lý phê duyệt lô -> áp toàn bộ vào bảng gốc trong 1 transaction (có _backup_<table>)
+  // Cán bộ quản lý phê duyệt lô -> áp bảng gốc + cập nhật lô + lưu trữ đề xuất trong 1 transaction duy nhất
   router.post(
     '/api/admin/import/batches/:id/approve',
     adminWriteLimiter,
     requireAuthRole(['quan_ly']),
     async (req, res, next) => {
+      let client = null;
+      let inTx = false;
       try {
+        if (!(await tableExists(pool, 'lo_cap_nhat_geojson'))) {
+          return res.status(503).json(buildPendingDataResponse('lo_cap_nhat_geojson'));
+        }
         const id = Number(req.params.id);
         if (!Number.isInteger(id) || id <= 0) {
           return res.status(400).json({ error: 'ID lô không hợp lệ.' });
         }
-        const { rows } = await pool.query(
-          `SELECT id, source_table, stored_file, trang_thai FROM lo_cap_nhat_geojson WHERE id = $1`,
+
+        const approverId = req.authUser?.id || null;
+        const approverName = req.authUser?.ho_ten || 'Cán bộ quản lý';
+
+        client = await pool.connect();
+        await client.query('BEGIN');
+        inTx = true;
+
+        const { rows } = await client.query(
+          `SELECT id, source_table, stored_file, trang_thai, ngay_tao
+           FROM lo_cap_nhat_geojson
+           WHERE id = $1
+           FOR UPDATE`,
           [id]
         );
         const batch = rows[0];
-        if (!batch) return res.status(404).json({ error: 'Không tìm thấy lô cập nhật.' });
+        if (!batch) {
+          await client.query('ROLLBACK');
+          inTx = false;
+          return res.status(404).json({ error: 'Không tìm thấy lô cập nhật.' });
+        }
         if (batch.trang_thai !== 'cho_duyet') {
+          await client.query('ROLLBACK');
+          inTx = false;
           return res.status(409).json({ error: 'Lô này đã được xử lý trước đó.' });
         }
 
         const filePath = safeResolveStagedFile(batch.stored_file);
-        if (!fs.existsSync(filePath)) {
-          return res.status(404).json({ error: 'File GeoJSON tạm của lô này đã được xóa sau khi phê duyệt hoặc từ chối.' });
+        let rawText;
+        try {
+          rawText = await fs.promises.readFile(filePath, 'utf8');
+        } catch (err) {
+          await client.query('ROLLBACK');
+          inTx = false;
+          if (err && err.code === 'ENOENT') {
+            return res.status(404).json({ error: 'File GeoJSON tạm của lô này đã được xóa sau khi phê duyệt hoặc từ chối.' });
+          }
+          throw err;
         }
-        const geojson = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-        const result = await applyGeoJsonImport(pool, batch.source_table, geojson);
-        invalidatePlaceTilesCache(batch.source_table);
+        const geojson = JSON.parse(rawText);
 
-        const approverId = req.authUser?.id || null;
-        const approverName = req.authUser?.ho_ten || 'Cán bộ quản lý';
-        const updRes = await pool.query(
+        const result = await applyGeoJsonImport(pool, batch.source_table, geojson, { client });
+
+        const updRes = await client.query(
           `UPDATE lo_cap_nhat_geojson
            SET trang_thai = 'da_duyet', nguoi_duyet_id = $1, nguoi_duyet = $2, ngay_duyet = NOW()
-           WHERE id = $3
+           WHERE id = $3 AND trang_thai = 'cho_duyet'
            RETURNING nguoi_duyet, ngay_duyet`,
           [approverId, approverName, id]
         );
-        const approvedMeta = updRes.rows[0] || { nguoi_duyet: approverName, ngay_duyet: new Date().toISOString() };
-        const archivedProposalsCount = await archiveApprovedProposals(pool, batch.source_table, id, approverName);
-        const stagingFileDeleted = safeDeleteStagedFile(batch.stored_file);
+        if (updRes.rows.length === 0) {
+          await client.query('ROLLBACK');
+          inTx = false;
+          return res.status(409).json({ error: 'Lô này đã được xử lý trước đó.' });
+        }
+        const approvedMeta = updRes.rows[0];
+        const archivedProposalsCount = await archiveApprovedProposals(
+          client,
+          pool,
+          batch.source_table,
+          id,
+          approverName,
+          batch.ngay_tao
+        );
+
+        await client.query('COMMIT');
+        inTx = false;
+
+        invalidatePlaceTilesCache(batch.source_table);
+        const stagingFileDeleted = await safeDeleteStagedFile(batch.stored_file);
 
         return res.json({
           success: true,
@@ -297,8 +342,13 @@ function createAdminImportRouter({ pool, adminWriteLimiter }) {
           message: 'Dữ liệu đã được phê duyệt và cập nhật vào cơ sở dữ liệu.'
         });
       } catch (error) {
+        if (inTx && client) {
+          try { await client.query('ROLLBACK'); } catch { /* ignore */ }
+        }
         if (error.statusCode) return res.status(error.statusCode).json({ error: error.message });
         return next(error);
+      } finally {
+        if (client) client.release();
       }
     }
   );
@@ -310,6 +360,9 @@ function createAdminImportRouter({ pool, adminWriteLimiter }) {
     smallJson,
     async (req, res, next) => {
       try {
+        if (!(await tableExists(pool, 'lo_cap_nhat_geojson'))) {
+          return res.status(503).json(buildPendingDataResponse('lo_cap_nhat_geojson'));
+        }
         const id = Number(req.params.id);
         if (!Number.isInteger(id) || id <= 0) {
           return res.status(400).json({ error: 'ID lô không hợp lệ.' });
@@ -331,7 +384,7 @@ function createAdminImportRouter({ pool, adminWriteLimiter }) {
           return res.status(404).json({ error: 'Không tìm thấy lô chờ duyệt.' });
         }
         const { stored_file: storedFile, ...safeRow } = rows[0];
-        const stagingFileDeleted = safeDeleteStagedFile(storedFile);
+        const stagingFileDeleted = await safeDeleteStagedFile(storedFile);
         return res.json({ success: true, staging_file_deleted: stagingFileDeleted, data: safeRow });
       } catch (error) {
         return next(error);

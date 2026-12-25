@@ -35,6 +35,7 @@ export const ProposalDetailCard: React.FC<ProposalDetailCardProps> = ({
   onClose
 }) => {
   const [busy, setBusy] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const [statusBusy, setStatusBusy] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
@@ -346,15 +347,36 @@ export const ProposalDetailCard: React.FC<ProposalDetailCardProps> = ({
               </button>
             )}
             {canCancel && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleCancel}
-                className="flex-1 h-8 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                {busy ? 'Đang hủy...' : 'Hủy yêu cầu'}
-              </button>
+              confirmCancel ? (
+                <div className="flex-1 flex gap-1">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleCancel}
+                    className="flex-1 h-8 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold disabled:opacity-50"
+                  >
+                    {busy ? 'Đang hủy...' : 'Xác nhận hủy'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmCancel(false)}
+                    className="h-8 px-2 rounded-lg border border-[#d8e4e0] bg-white hover:bg-[#edf4f2] text-[#475e58] text-[11px]"
+                  >
+                    Không
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setConfirmCancel(true)}
+                  className="flex-1 h-8 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Hủy yêu cầu
+                </button>
+              )
             )}
           </div>
         )}

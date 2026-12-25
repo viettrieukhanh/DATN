@@ -1,7 +1,9 @@
 const crypto = require('crypto');
 const express = require('express');
 const { USER_ROLES, getSessionErrorMessage, requireAuthRole } = require('../middlewares/auth');
+const { getClientIp } = require('../middlewares/security');
 const {
+  MAX_PASSWORD_LENGTH,
   STANDARD_SESSION_IDLE_TTL_MS,
   STRICT_SESSION_IDLE_TTL_MS,
   isStrictSingleSessionRole,
@@ -20,26 +22,13 @@ const USERNAME_RE = /^[a-z0-9._-]{3,40}$/;
  * Router đăng nhập, kiểm tra phiên và quản lý tài khoản (chỉ quan_tri).
  * Tuyệt đối không có endpoint tự đăng ký công khai.
  */
-function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter }) {
+function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter, sessionHub = null }) {
   const router = express.Router();
-  const sessionStreams = new Map();
 
   function notifySessionEnded(userId, excludeSid, code, message) {
-    const key = Number(userId);
-    const streams = sessionStreams.get(key);
-    if (!streams || streams.size === 0) return;
-    const payload = `event: session_ended\ndata: ${JSON.stringify({ code, message })}\n\n`;
-    for (const entry of [...streams]) {
-      if (excludeSid && entry.sid === excludeSid) continue;
-      try {
-        entry.res.write(payload);
-        entry.res.end();
-      } catch {
-        // Bỏ qua kết nối đã đóng
-      }
-      streams.delete(entry);
+    if (sessionHub) {
+      sessionHub.notifySessionEnded(userId, excludeSid, code, message);
     }
-    if (streams.size === 0) sessionStreams.delete(key);
   }
 
   router.post('/api/auth/login', async (req, res, next) => {
@@ -48,7 +37,7 @@ function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter }) {
         return res.status(503).json(buildPendingDataResponse('nguoi_dung', 'Chưa khởi tạo bảng người dùng.'));
       }
 
-      const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
+      const clientIp = getClientIp(req);
       if (!verifyKeyLimiter.check(clientIp)) {
         return res.status(429).json({ error: 'Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau ít phút.' });
       }
@@ -58,6 +47,9 @@ function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter }) {
       if (!username || !password) {
         return res.status(400).json({ error: 'Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.' });
       }
+      if (password.length > MAX_PASSWORD_LENGTH) {
+        return res.status(400).json({ error: `Mật khẩu không được vượt quá ${MAX_PASSWORD_LENGTH} ký tự.` });
+      }
 
       const { rows } = await pool.query(
         `SELECT id, username, password_hash, ho_ten, vai_tro, ma_xa, trang_thai, active_session_id, session_last_seen
@@ -66,7 +58,7 @@ function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter }) {
         [username]
       );
       const user = rows[0];
-      if (!user || !verifyPassword(password, user.password_hash)) {
+      if (!user || !(await verifyPassword(password, user.password_hash))) {
         verifyKeyLimiter.record(clientIp);
         return res.status(401).json({ error: 'Tên đăng nhập hoặc mật khẩu không chính xác.' });
       }
@@ -180,46 +172,6 @@ function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter }) {
     });
   });
 
-  router.get('/api/auth/session-events', (req, res) => {
-    if (!req.authUser?.id || !req.authSessionId) {
-      const code = req.authSessionError || 'UNAUTHENTICATED';
-      return res.status(401).json({
-        authenticated: false,
-        code,
-        error: getSessionErrorMessage(code) || 'Phiên đăng nhập đã hết hiệu lực.'
-      });
-    }
-    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    if (typeof res.flushHeaders === 'function') res.flushHeaders();
-    res.write(': connected\n\n');
-
-    const userId = Number(req.authUser.id);
-    const entry = { sid: req.authSessionId, res };
-    if (!sessionStreams.has(userId)) sessionStreams.set(userId, new Set());
-    sessionStreams.get(userId).add(entry);
-
-    const keepAlive = setInterval(() => {
-      try {
-        res.write(': ping\n\n');
-      } catch {
-        // Bỏ qua
-      }
-    }, 30000);
-    if (typeof keepAlive.unref === 'function') keepAlive.unref();
-
-    req.on('close', () => {
-      clearInterval(keepAlive);
-      const set = sessionStreams.get(userId);
-      if (set) {
-        set.delete(entry);
-        if (set.size === 0) sessionStreams.delete(userId);
-      }
-    });
-  });
-
   router.post('/api/auth/logout', async (req, res, next) => {
     try {
       if (req.authUser?.id && req.authSessionId) {
@@ -229,6 +181,7 @@ function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter }) {
            WHERE id = $1 AND active_session_id = $2`,
           [req.authUser.id, req.authSessionId]
         );
+        notifySessionEnded(req.authUser.id, null, 'SESSION_REVOKED', getSessionErrorMessage('SESSION_REVOKED'));
       }
       return res.json({ success: true });
     } catch (error) {
@@ -259,7 +212,7 @@ function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter }) {
       const data = rows.map((r) => ({
         ...r,
         has_session: Boolean(r.has_session),
-        is_online: Boolean(sessionStreams.get(Number(r.id))?.size > 0)
+        is_online: Boolean(sessionHub?.hasActiveSocket(r.id))
       }));
       return res.json({ ready: true, total: data.length, data });
     } catch (error) {
@@ -281,8 +234,8 @@ function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter }) {
       if (!USERNAME_RE.test(username)) {
         return res.status(400).json({ error: 'Tên đăng nhập gồm 3–40 ký tự chữ thường, số, dấu chấm/gạch.' });
       }
-      if (password.length < 6) {
-        return res.status(400).json({ error: 'Mật khẩu phải có ít nhất 6 ký tự.' });
+      if (password.length < 6 || password.length > MAX_PASSWORD_LENGTH) {
+        return res.status(400).json({ error: `Mật khẩu phải từ 6 đến ${MAX_PASSWORD_LENGTH} ký tự.` });
       }
       if (!hoTen) {
         return res.status(400).json({ error: 'Vui lòng nhập họ tên người dùng.' });
@@ -291,7 +244,7 @@ function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter }) {
         return res.status(400).json({ error: `Vai trò phải thuộc: ${USER_ROLES.join(', ')}.` });
       }
 
-      const passwordHash = hashPassword(password);
+      const passwordHash = await hashPassword(password);
       const { rows } = await pool.query(
         `INSERT INTO nguoi_dung (username, password_hash, ho_ten, vai_tro, ma_xa)
          VALUES ($1, $2, $3, $4, $5)
@@ -312,25 +265,34 @@ function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter }) {
 
   router.patch('/api/admin/users/:id', adminWriteLimiter, requireAuthRole(['quan_tri']), async (req, res, next) => {
     try {
+      if (!(await tableExists(pool, 'nguoi_dung'))) {
+        return res.status(503).json(buildPendingDataResponse('nguoi_dung'));
+      }
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
         return res.status(400).json({ error: 'ID người dùng không hợp lệ.' });
       }
       const updates = [];
       const params = [];
+      let nextHoTen = null;
+      let nextVaiTro = null;
+      let nextStatus = null;
 
-      if (typeof req.body?.ho_ten === 'string' && req.body.ho_ten.trim()) {
-        params.push(req.body.ho_ten.trim().slice(0, 120));
-        updates.push(`ho_ten = $${params.length}`);
+      if (req.body?.ho_ten !== undefined) {
+        const trimmedName = typeof req.body.ho_ten === 'string' ? req.body.ho_ten.trim().slice(0, 120) : '';
+        if (!trimmedName) {
+          return res.status(400).json({ error: 'Họ tên không được để trống.' });
+        }
+        nextHoTen = trimmedName;
       }
       if (typeof req.body?.vai_tro === 'string') {
         const vaiTro = req.body.vai_tro.trim().toLowerCase();
         if (!ROLE_SET.has(vaiTro)) {
           return res.status(400).json({ error: 'Vai trò không hợp lệ.' });
         }
-        params.push(vaiTro);
-        updates.push(`vai_tro = $${params.length}`);
+        nextVaiTro = vaiTro;
       }
+
       let forceClearSession = false;
       if (typeof req.body?.trang_thai === 'string') {
         const status = req.body.trang_thai.trim();
@@ -340,42 +302,133 @@ function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter }) {
         if (status === 'khoa' && req.authUser?.id === id) {
           return res.status(400).json({ error: 'Không thể tự khóa tài khoản đang đăng nhập.' });
         }
+        nextStatus = status;
         params.push(status);
         updates.push(`trang_thai = $${params.length}`);
         if (status === 'khoa') forceClearSession = true;
       }
       if (typeof req.body?.password === 'string' && req.body.password.length > 0) {
         const nextPassword = req.body.password.trim();
-        if (nextPassword.length < 6) {
-          return res.status(400).json({ error: 'Mật khẩu mới phải có ít nhất 6 ký tự (không tính khoảng trắng đầu/cuối).' });
+        if (nextPassword.length < 6 || nextPassword.length > MAX_PASSWORD_LENGTH) {
+          return res.status(400).json({ error: `Mật khẩu mới phải từ 6 đến ${MAX_PASSWORD_LENGTH} ký tự (không tính khoảng trắng đầu/cuối).` });
         }
-        params.push(hashPassword(nextPassword));
+        params.push(await hashPassword(nextPassword));
         updates.push(`password_hash = $${params.length}`);
         forceClearSession = true;
       }
-      if (forceClearSession) {
-        updates.push('active_session_id = NULL', 'session_last_seen = NULL');
-      }
 
-      if (updates.length === 0) {
+      if (nextHoTen === null && nextVaiTro === null && updates.length === 0) {
         return res.status(400).json({ error: 'Không có thông tin nào để cập nhật.' });
       }
 
-      params.push(id);
-      updates.push('ngay_cap_nhat = NOW()');
-      const { rows } = await pool.query(
-        `UPDATE nguoi_dung SET ${updates.join(', ')} WHERE id = $${params.length}
-         RETURNING id, username, ho_ten, vai_tro, ma_xa, trang_thai, ngay_cap_nhat`,
-        params
-      );
-      if (rows.length === 0) {
-        return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+      const runPatch = async (client) => {
+        const existingRes = await client.query(
+          'SELECT id, ho_ten, vai_tro, trang_thai FROM nguoi_dung WHERE id = $1 FOR UPDATE',
+          [id]
+        );
+        const existing = existingRes.rows[0];
+        if (!existing) {
+          return { errorStatus: 404, error: 'Không tìm thấy tài khoản.' };
+        }
+        if (nextVaiTro !== null && nextVaiTro !== existing.vai_tro && req.authUser?.id === id) {
+          return { errorStatus: 400, error: 'Không thể tự thay đổi vai trò của tài khoản đang đăng nhập.' };
+        }
+        const effectiveRole = nextVaiTro !== null ? nextVaiTro : existing.vai_tro;
+        const effectiveStatus = nextStatus !== null ? nextStatus : existing.trang_thai;
+        const removingActiveAdmin = existing.vai_tro === 'quan_tri'
+          && existing.trang_thai === 'hoat_dong'
+          && (effectiveRole !== 'quan_tri' || effectiveStatus !== 'hoat_dong');
+        if (removingActiveAdmin) {
+          const activeAdmins = await client.query(
+            `SELECT id FROM nguoi_dung WHERE vai_tro = 'quan_tri' AND trang_thai = 'hoat_dong' FOR UPDATE`
+          );
+          if (activeAdmins.rows.length <= 1) {
+            return { errorStatus: 400, error: 'Phải giữ lại ít nhất 1 tài khoản quản trị đang hoạt động.' };
+          }
+        }
+
+        const roleChanged = nextVaiTro !== null && nextVaiTro !== existing.vai_tro;
+        const nameChanged = nextHoTen !== null && nextHoTen !== existing.ho_ten;
+        const localUpdates = [...updates];
+        const localParams = [...params];
+
+        if (nextHoTen !== null) {
+          localParams.push(nextHoTen);
+          localUpdates.push(`ho_ten = $${localParams.length}`);
+        }
+        if (nextVaiTro !== null) {
+          localParams.push(nextVaiTro);
+          localUpdates.push(`vai_tro = $${localParams.length}`);
+        }
+        if (roleChanged) {
+          forceClearSession = true;
+        }
+        if (forceClearSession) {
+          localUpdates.push('active_session_id = NULL', 'session_last_seen = NULL');
+        }
+        localParams.push(id);
+        localUpdates.push('ngay_cap_nhat = NOW()');
+        const { rows } = await client.query(
+          `UPDATE nguoi_dung SET ${localUpdates.join(', ')} WHERE id = $${localParams.length}
+           RETURNING id, username, ho_ten, vai_tro, ma_xa, trang_thai, ngay_cap_nhat`,
+          localParams
+        );
+        if (rows.length === 0) {
+          return { errorStatus: 404, error: 'Không tìm thấy tài khoản.' };
+        }
+        return { rows, nameChanged };
+      };
+
+      let patchResult;
+      if (typeof pool.connect === 'function') {
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          patchResult = await runPatch(client);
+          if (patchResult.errorStatus) {
+            await client.query('ROLLBACK');
+          } else {
+            await client.query('COMMIT');
+          }
+        } catch (err) {
+          await client.query('ROLLBACK');
+          throw err;
+        } finally {
+          client.release();
+        }
+      } else {
+        patchResult = await runPatch(pool);
       }
+
+      if (patchResult.errorStatus) {
+        return res.status(patchResult.errorStatus).json({ error: patchResult.error });
+      }
+      const { rows, nameChanged } = patchResult;
+
+      // Đồng bộ tên hiển thị nguoi_gui ở hàng đợi đề xuất đang mở theo khóa ngoại nguoi_gui_id
+      let syncedProposals = 0;
+      if (nameChanged) {
+        for (const tbl of ['de_xuat_hieu_chinh_diem', 'de_xuat_tuyen']) {
+          if (await tableExists(pool, tbl)) {
+            const syncRes = await pool.query(
+              `UPDATE ${tbl} SET nguoi_gui = $1 WHERE nguoi_gui_id = $2`,
+              [nextHoTen, id]
+            );
+            syncedProposals += syncRes.rowCount || 0;
+          }
+        }
+      }
+
       if (forceClearSession) {
         const reasonCode = rows[0].trang_thai === 'khoa' ? 'ACCOUNT_LOCKED' : 'SESSION_REVOKED';
         notifySessionEnded(id, null, reasonCode, getSessionErrorMessage(reasonCode));
       }
-      return res.json({ success: true, data: rows[0] });
+      return res.json({
+        success: true,
+        data: rows[0],
+        session_revoked: forceClearSession,
+        synced_proposals: syncedProposals
+      });
     } catch (error) {
       return next(error);
     }
@@ -383,6 +436,9 @@ function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter }) {
 
   router.post('/api/admin/users/:id/kick', adminWriteLimiter, requireAuthRole(['quan_tri']), async (req, res, next) => {
     try {
+      if (!(await tableExists(pool, 'nguoi_dung'))) {
+        return res.status(503).json(buildPendingDataResponse('nguoi_dung'));
+      }
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
         return res.status(400).json({ error: 'ID người dùng không hợp lệ.' });
@@ -399,6 +455,123 @@ function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter }) {
       }
       notifySessionEnded(id, null, 'SESSION_REVOKED', getSessionErrorMessage('SESSION_REVOKED'));
       return res.json({ success: true, data: rows[0] });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  router.delete('/api/admin/users/:id', adminWriteLimiter, requireAuthRole(['quan_tri']), async (req, res, next) => {
+    try {
+      if (!(await tableExists(pool, 'nguoi_dung'))) {
+        return res.status(503).json(buildPendingDataResponse('nguoi_dung'));
+      }
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ error: 'ID người dùng không hợp lệ.' });
+      }
+      if (req.authUser?.id === id) {
+        return res.status(400).json({ error: 'Không thể tự xóa tài khoản đang đăng nhập.' });
+      }
+
+      const adminName = req.authUser?.ho_ten || 'Quản trị viên';
+      const hasHistory = await tableExists(pool, 'lich_su_de_xuat');
+      const hasPoints = await tableExists(pool, 'de_xuat_hieu_chinh_diem');
+      const hasLines = await tableExists(pool, 'de_xuat_tuyen');
+      const archiveTargets = hasHistory
+        ? [
+            ...(hasPoints ? [{ table: 'de_xuat_hieu_chinh_diem', kind: 'points' }] : []),
+            ...(hasLines ? [{ table: 'de_xuat_tuyen', kind: 'lines' }] : [])
+          ]
+        : [];
+
+      const runDeleteTx = async (client) => {
+        const existingRes = await client.query(
+          'SELECT id, username, vai_tro, trang_thai FROM nguoi_dung WHERE id = $1 FOR UPDATE',
+          [id]
+        );
+        const existing = existingRes.rows[0];
+        if (!existing) {
+          return { errorStatus: 404, error: 'Không tìm thấy tài khoản.' };
+        }
+        if (existing.vai_tro === 'quan_tri' && existing.trang_thai === 'hoat_dong') {
+          const activeAdmins = await client.query(
+            `SELECT id FROM nguoi_dung WHERE vai_tro = 'quan_tri' AND trang_thai = 'hoat_dong' FOR UPDATE`
+          );
+          if (activeAdmins.rows.length <= 1) {
+            return { errorStatus: 400, error: 'Không thể xóa tài khoản quản trị đang hoạt động cuối cùng.' };
+          }
+        }
+
+        let archivedCount = 0;
+        for (const target of archiveTargets) {
+          const insRes = await client.query(
+            `INSERT INTO lich_su_de_xuat (
+               proposal_id, loai_de_xuat, source_table, object_id, loai_thao_tac, ma_xa,
+               ten_hien_thi, du_lieu_cu, du_lieu_moi, ket_qua, batch_id, ghi_chu,
+               ly_do_tu_choi, nguoi_gui_id, nguoi_gui, nguoi_xu_ly, lng, lat, ngay_gui, ngay_xu_ly
+             )
+             SELECT id, $1, source_table, object_id, loai_thao_tac, ma_xa,
+                    ten_hien_thi, du_lieu_cu, du_lieu_moi,
+                    CASE WHEN trang_thai = 'da_xu_ly' THEN 'da_cap_nhat' ELSE 'tu_choi' END,
+                    NULL, ghi_chu,
+                    CASE
+                      WHEN trang_thai = 'da_xu_ly' THEN NULL
+                      ELSE COALESCE(NULLIF(BTRIM(ly_do_tu_choi), ''), 'Tài khoản người gửi đã bị xóa')
+                    END,
+                    NULL, nguoi_gui, COALESCE(nguoi_xu_ly, $2),
+                    CASE WHEN COALESCE(geom_moi, geom_cu) IS NOT NULL THEN ST_X(ST_PointOnSurface(COALESCE(geom_moi, geom_cu))) ELSE NULL END,
+                    CASE WHEN COALESCE(geom_moi, geom_cu) IS NOT NULL THEN ST_Y(ST_PointOnSurface(COALESCE(geom_moi, geom_cu))) ELSE NULL END,
+                    ngay_tao, NOW()
+             FROM ${target.table}
+             WHERE nguoi_gui_id = $3`,
+            [target.kind, adminName, id]
+          );
+          const delRes = await client.query(
+            `DELETE FROM ${target.table} WHERE nguoi_gui_id = $1`,
+            [id]
+          );
+          archivedCount += Number(delRes.rowCount || insRes.rowCount || 0);
+        }
+        const { rows } = await client.query(
+          'DELETE FROM nguoi_dung WHERE id = $1 RETURNING id, username',
+          [id]
+        );
+        return { rows, archivedCount };
+      };
+
+      let result;
+      if (typeof pool.connect === 'function') {
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          result = await runDeleteTx(client);
+          if (result.errorStatus) {
+            await client.query('ROLLBACK');
+          } else {
+            await client.query('COMMIT');
+          }
+        } catch (err) {
+          await client.query('ROLLBACK');
+          throw err;
+        } finally {
+          client.release();
+        }
+      } else {
+        result = await runDeleteTx(pool);
+      }
+
+      if (result.errorStatus) {
+        return res.status(result.errorStatus).json({ error: result.error });
+      }
+      if (result.rows.length === 0) {
+        return res.status(404).json({ error: 'Không tìm thấy tài khoản.' });
+      }
+      notifySessionEnded(id, null, 'SESSION_REVOKED', getSessionErrorMessage('SESSION_REVOKED'));
+      return res.json({
+        success: true,
+        data: result.rows[0],
+        archived_proposals: result.archivedCount
+      });
     } catch (error) {
       return next(error);
     }

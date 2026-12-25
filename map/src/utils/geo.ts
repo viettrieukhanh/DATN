@@ -1,33 +1,3 @@
-import type { CommuneFeature } from '../types/domain';
-
-export function getFeatureCenter(feature: CommuneFeature): [number, number] | null {
-  const centroidCoords = feature.properties?.centroid?.coordinates;
-  if (Array.isArray(centroidCoords) && centroidCoords.length === 2) {
-    return [centroidCoords[0], centroidCoords[1]];
-  }
-
-  let lng = 0;
-  let lat = 0;
-  let count = 0;
-
-  const traverse = (node: unknown): void => {
-    if (!Array.isArray(node) || node.length === 0) return;
-    if (typeof node[0] === 'number' && typeof node[1] === 'number') {
-      lng += node[0];
-      lat += node[1];
-      count += 1;
-    } else {
-      node.forEach(traverse);
-    }
-  };
-
-  if (feature.geometry?.coordinates) {
-    traverse(feature.geometry.coordinates);
-  }
-
-  return count > 0 ? [lng / count, lat / count] : null;
-}
-
 /**
  * Định dạng tọa độ WGS84 độ thập phân (DD) chuẩn dán trực tiếp vào Google Maps & ArcGIS Pro.
  */

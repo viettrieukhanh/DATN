@@ -25,6 +25,7 @@ import { MeasureToolbar } from './MeasureToolbar';
 import { BatchPreviewBar, type BatchPreviewMeta } from './BatchPreviewBar';
 import { ProposalDetailCard } from './ProposalDetailCard';
 import { PlaceListDrawer } from './PlaceListDrawer';
+import { ReshapeMarkers } from './ReshapeMarkers';
 import {
   PLACE_LAYER_META,
   PROPOSAL_STATUS_META,
@@ -180,7 +181,13 @@ const BASE_MAP_STYLE: StyleSpecification = {
           }
         ]
       : []),
-    // Neo cố định để giữ đúng thứ tự: raster/hillshade < ranh giới xã < tuyến địa danh < điểm địa danh
+    // Neo cố định để giữ đúng thứ tự: hillshade < lớp phủ phân tích < ranh giới xã < tuyến địa danh < điểm địa danh
+    {
+      id: 'hillshade-top-anchor',
+      type: 'background',
+      layout: { visibility: 'none' },
+      paint: { 'background-opacity': 0 }
+    },
     {
       id: 'raster-top-anchor',
       type: 'background',
@@ -360,7 +367,10 @@ export const MainMap: React.FC = () => {
   const hoveredIdRef = useRef<string | number | null>(null);
   const hoveredPlaceKeyRef = useRef<string | null>(null);
   const inspectAbortRef = useRef<AbortController | null>(null);
+  const featureClickAbortRef = useRef<AbortController | null>(null);
   const terrainAbortRef = useRef<AbortController | null>(null);
+  const mouseMoveRafRef = useRef<number | null>(null);
+  const pendingMouseMoveRef = useRef<{ point: MapLayerMouseEvent['point']; features?: MapLayerMouseEvent['features'] } | null>(null);
   const outsideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevTerrain3DRef = useRef(false);
@@ -384,18 +394,22 @@ export const MainMap: React.FC = () => {
   const [showBatchSubmittedLayer, setShowBatchSubmittedLayer] = useState(true);
   const [batchPickedFeature, setBatchPickedFeature] = useState<{ name: string; maXa: string } | null>(null);
   const [zoomLevel, setZoomLevel] = useState<number>(8.5);
+  const [placeTileVersion, setPlaceTileVersion] = useState<number>(0);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [mergeTarget, setMergeTarget] = useState<SelectedPlaceFeature | null>(null);
   const [editingProposal, setEditingProposal] = useState<ProposalRecord | null>(null);
   const [proposalAction, setProposalAction] = useState<ProposalAction>('sua');
   const [lineEditKind, setLineEditKind] = useState<LineEditKind | null>(null);
-  const [appliedLineMeta, setAppliedLineMeta] = useState<{
+  const [baseLineMeta, setBaseLineMeta] = useState<{
     kind?: LineEditKind;
     mergeTargetId?: number;
     tenDoan2?: string;
   }>({});
   const [tenDoan2, setTenDoan2] = useState('');
-  const [geometryHistory, setGeometryHistory] = useState<GeoJSON.Geometry[]>([]);
+  const [geometryHistory, setGeometryHistory] = useState<{
+    geometry: GeoJSON.Geometry;
+    meta: { kind?: LineEditKind; mergeTargetId?: number; tenDoan2?: string };
+  }[]>([]);
   const [reshapeParts, setReshapeParts] = useState<LngLat[][] | null>(null);
   const [reshapeChangeCount, setReshapeChangeCount] = useState<number>(0);
   const [mapBounds, setMapBounds] = useState<[number, number, number, number] | null>(null);
@@ -439,6 +453,8 @@ export const MainMap: React.FC = () => {
   const showMyProposals = useAppStore((state) => state.showMyProposals);
   const setShowMyProposals = useAppStore((state) => state.setShowMyProposals);
   const proposals = useAppStore((state) => state.proposals);
+  const isLoadingProposals = useAppStore((state) => state.isLoadingProposals);
+  const proposalsLoaded = useAppStore((state) => state.proposalsLoaded);
   const fetchProposals = useAppStore((state) => state.fetchProposals);
   const selectedProposal = useAppStore((state) => state.selectedProposal);
   const setSelectedProposal = useAppStore((state) => state.setSelectedProposal);
@@ -448,6 +464,8 @@ export const MainMap: React.FC = () => {
   const userRole = useAppStore((state) => state.userRole);
   const authUser = useAppStore((state) => state.authUser);
   const authToken = useAppStore((state) => state.authToken);
+  const logout = useAppStore((state) => state.logout);
+  const setSessionNotice = useAppStore((state) => state.setSessionNotice);
   const proposalMode = useAppStore((state) => state.proposalMode);
   const setProposalMode = useAppStore((state) => state.setProposalMode);
   const selectedPlaceFeature = useAppStore((state) => state.selectedPlaceFeature);
@@ -504,7 +522,8 @@ export const MainMap: React.FC = () => {
   const liveEditingProposal = editingProposal
     ? (proposals.find((p) => p.id === editingProposal.id && p.kind === editingProposal.kind) || editingProposal)
     : null;
-  const workingGeometry = geometryHistory.length > 0 ? geometryHistory[geometryHistory.length - 1] : null;
+  const workingGeometry = geometryHistory.length > 0 ? geometryHistory[geometryHistory.length - 1].geometry : null;
+  const appliedLineMeta = geometryHistory.length > 0 ? geometryHistory[geometryHistory.length - 1].meta : baseLineMeta;
   const activeTargetTable = liveEditingProposal?.source_table || selectedPlaceFeature?.source_table || '';
   const activeTargetId = liveEditingProposal
     ? `prop-${liveEditingProposal.kind}-${liveEditingProposal.id}`
@@ -703,9 +722,14 @@ export const MainMap: React.FC = () => {
   }, [proposalMode, draftPoint, draftLine, activeBaseGeometry, workingGeometry, reshapeGeometry, mergeTarget, targetGeomKind, basePointCoords, isRelocating]);
 
   const visibleProposals = useMemo(() => {
-    if (!batchPreview) return proposals;
-    return proposals.filter((p) => p.source_table === batchPreview.meta.source_table);
-  }, [proposals, batchPreview]);
+    if (batchPreview) {
+      return proposals.filter((p) => p.source_table === batchPreview.meta.source_table);
+    }
+    if (selectedProposal) {
+      return proposals.filter((p) => p.source_table === selectedProposal.source_table);
+    }
+    return proposals;
+  }, [proposals, batchPreview, selectedProposal]);
 
   const liveSelectedProposal = useMemo(() => {
     if (!selectedProposal) return null;
@@ -883,6 +907,14 @@ export const MainMap: React.FC = () => {
     return { type: 'FeatureCollection' as const, features };
   }, [measureMode, measurePoints]);
 
+  const showTemporaryNotice = useCallback((message: string) => {
+    setOutsideNotice(message);
+    if (outsideTimerRef.current) clearTimeout(outsideTimerRef.current);
+    outsideTimerRef.current = setTimeout(() => {
+      setOutsideNotice(null);
+    }, 2800);
+  }, []);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const rawBatchId = new URLSearchParams(window.location.search).get('preview_batch')?.trim();
@@ -943,7 +975,7 @@ export const MainMap: React.FC = () => {
       })
       .catch((err) => {
         if (!ignore) {
-          setOutsideNotice(err instanceof Error ? err.message : 'Không tải được dữ liệu đối chiếu.');
+          showTemporaryNotice(err instanceof Error ? err.message : 'Không tải được dữ liệu đối chiếu.');
         }
       });
 
@@ -951,6 +983,7 @@ export const MainMap: React.FC = () => {
       ignore = true;
     };
   }, [
+    mapLoaded,
     authToken,
     userRole,
     setModuleMode,
@@ -960,7 +993,8 @@ export const MainMap: React.FC = () => {
     setIsPointInspectMode,
     setMeasureMode,
     setShowMyProposals,
-    fetchProposals
+    fetchProposals,
+    showTemporaryNotice
   ]);
 
   useEffect(() => {
@@ -972,30 +1006,41 @@ export const MainMap: React.FC = () => {
     if (!authToken || (userRole !== 'dia_chinh' && userRole !== 'bien_tap' && userRole !== 'quan_ly' && userRole !== 'quan_tri')) {
       return;
     }
-    if (proposals.length === 0) {
+    if (!proposalsLoaded) {
       setShowMyProposals(true);
-      fetchProposals();
+      if (!isLoadingProposals) {
+        fetchProposals();
+      }
       return;
     }
+    proposalQueryHandledRef.current = true;
     const found = proposals.find((p) => p.id === rawId && p.kind === rawKind);
     if (found) {
-      proposalQueryHandledRef.current = true;
       setModuleMode('places');
       setBaseMapKind('satellite');
       setActivePlaceGroups([found.source_table]);
       setShowMyProposals(true);
       setSelectedProposal(found);
+    } else {
+      setActivePlaceGroups(['hanh_chinh']);
+      const timer = window.setTimeout(() => {
+        showTemporaryNotice(`Không tìm thấy đề xuất #${rawId} trong danh sách đang mở.`);
+      }, 0);
+      return () => window.clearTimeout(timer);
     }
   }, [
     authToken,
     userRole,
     proposals,
+    proposalsLoaded,
+    isLoadingProposals,
     setModuleMode,
     setBaseMapKind,
     setActivePlaceGroups,
     setShowMyProposals,
     fetchProposals,
-    setSelectedProposal
+    setSelectedProposal,
+    showTemporaryNotice
   ]);
 
   useEffect(() => {
@@ -1005,7 +1050,7 @@ export const MainMap: React.FC = () => {
       zoom: Math.max(mapRef.current.getZoom(), 15),
       duration: 750
     });
-  }, [coordJumpTarget]);
+  }, [coordJumpTarget, mapLoaded]);
 
   useEffect(() => {
     fetchCommunes();
@@ -1045,7 +1090,7 @@ export const MainMap: React.FC = () => {
         { padding: 90, maxZoom: 15, duration: 650 }
       );
     }
-  }, [selectedProposal]);
+  }, [selectedProposal, mapLoaded]);
 
   useEffect(() => {
     let ignore = false;
@@ -1087,36 +1132,61 @@ export const MainMap: React.FC = () => {
   useEffect(() => {
     return () => {
       inspectAbortRef.current?.abort();
+      featureClickAbortRef.current?.abort();
       terrainAbortRef.current?.abort();
+      if (mouseMoveRafRef.current !== null) {
+        cancelAnimationFrame(mouseMoveRafRef.current);
+        mouseMoveRafRef.current = null;
+      }
+      pendingMouseMoveRef.current = null;
       if (outsideTimerRef.current) clearTimeout(outsideTimerRef.current);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
 
-  // Đồng bộ nguyên tử nguồn DEM, địa hình 3D và camera để tránh race condition
-  // trong maplibre-gl 3.6.2 (setTerrain giữa lúc easeTo/flyTo đang chạy làm _elevationCenter === undefined)
+  useEffect(() => {
+    const map = mapRef.current?.getMap();
+    if (!map || !mapLoaded) return;
+    const canvas = map.getCanvas();
+    const onLost = (e: Event) => {
+      e.preventDefault();
+      setWebglError('Trình duyệt bị mất ngữ cảnh WebGL (GPU yếu hoặc tắt Tăng tốc phần cứng). Hãy chuyển về 2D hoặc bật Hardware Acceleration.');
+    };
+    const onRestored = () => setWebglError(null);
+    canvas.addEventListener('webglcontextlost', onLost);
+    canvas.addEventListener('webglcontextrestored', onRestored);
+    return () => {
+      canvas.removeEventListener('webglcontextlost', onLost);
+      canvas.removeEventListener('webglcontextrestored', onRestored);
+    };
+  }, [mapLoaded]);
+
+  // Đồng bộ nguyên tử 1 nguồn DEM dùng chung cho cả 3D Terrain và Hillshade để tránh tải trùng tile
+  // và race condition trong maplibre-gl 3.6.2 (luôn gọi setTerrain(null) trước khi xóa 'terrain-dem').
   useEffect(() => {
     const map = mapRef.current?.getMap();
     if (!map || !mapLoaded) return;
 
     const wasTerrain3D = prevTerrain3DRef.current;
     prevTerrain3DRef.current = isTerrain3D;
+    const needDem = isTerrain3D || showHillshade;
+
+    if (needDem && !map.getSource('terrain-dem')) {
+      map.addSource('terrain-dem', {
+        type: 'raster-dem',
+        tiles: [absApiUrl('/tiles/terrain/{z}/{x}/{y}.png?v=3')],
+        encoding: 'mapbox',
+        tileSize: 256,
+        minzoom: 7,
+        maxzoom: 14,
+        bounds: RASTER_BOUNDS
+      });
+    }
 
     if (isTerrain3D) {
       // Dừng animation 2D đang chạy trước khi bật terrain để _prepareElevation luôn được gọi
       if (!map.getTerrain()) {
         map.stop();
-      }
-      if (!map.getSource('terrain-dem')) {
-        map.addSource('terrain-dem', {
-          type: 'raster-dem',
-          tiles: [absApiUrl('/tiles/terrain/{z}/{x}/{y}.png?v=3')],
-          encoding: 'mapbox',
-          tileSize: 256,
-          minzoom: 7,
-          maxzoom: 14,
-          bounds: RASTER_BOUNDS
-        });
       }
       map.setTerrain({ source: 'terrain-dem', exaggeration: terrainExaggeration });
       if (!wasTerrain3D) {
@@ -1133,9 +1203,6 @@ export const MainMap: React.FC = () => {
       if (map.getTerrain()) {
         map.setTerrain(null);
       }
-      if (map.getSource('terrain-dem')) {
-        map.removeSource('terrain-dem');
-      }
       if (wasTerrain3D) {
         map.easeTo({
           pitch: 0,
@@ -1144,7 +1211,40 @@ export const MainMap: React.FC = () => {
         });
       }
     }
-  }, [mapLoaded, isTerrain3D, terrainExaggeration]);
+
+    if (showHillshade) {
+      if (!map.getLayer('terrain-hillshade') && map.getSource('terrain-dem')) {
+        map.addLayer(
+          {
+            id: 'terrain-hillshade',
+            type: 'hillshade',
+            source: 'terrain-dem',
+            paint: {
+              'hillshade-exaggeration': 0.55,
+              'hillshade-shadow-color': '#1e293b',
+              'hillshade-highlight-color': '#fefce8',
+              'hillshade-accent-color': '#0f766e'
+            }
+          },
+          map.getLayer('hillshade-top-anchor') ? 'hillshade-top-anchor' : undefined
+        );
+      }
+    } else if (map.getLayer('terrain-hillshade')) {
+      map.removeLayer('terrain-hillshade');
+    }
+
+    if (!needDem) {
+      if (map.getTerrain()) {
+        map.setTerrain(null);
+      }
+      if (map.getLayer('terrain-hillshade')) {
+        map.removeLayer('terrain-hillshade');
+      }
+      if (map.getSource('terrain-dem')) {
+        map.removeSource('terrain-dem');
+      }
+    }
+  }, [mapLoaded, isTerrain3D, showHillshade, terrainExaggeration]);
 
   // Chuyển nền Đường phố / Vệ tinh / Map4D không làm mất trạng thái 3D
   useEffect(() => {
@@ -1195,7 +1295,7 @@ export const MainMap: React.FC = () => {
         { padding: 80, maxZoom: 14.5, duration: 750 }
       );
     }
-  }, [focusPlaceTarget]);
+  }, [focusPlaceTarget, mapLoaded]);
 
   // Bay tới tâm xã khi chọn từ ô tìm kiếm hoặc click trên bản đồ (dùng centroid từ /api/communes, không tải GeoJSON thô)
   useEffect(() => {
@@ -1208,7 +1308,7 @@ export const MainMap: React.FC = () => {
       zoom: 11.5,
       duration: 700
     });
-  }, [selectedCommuneId, communes]);
+  }, [selectedCommuneId, communes, mapLoaded]);
 
   const handleFitBounds = useCallback(() => {
     mapRef.current?.fitBounds(PROVINCE_BOUNDS, {
@@ -1221,77 +1321,90 @@ export const MainMap: React.FC = () => {
 
   const handleMouseMove = useCallback(
     (event: MapLayerMouseEvent) => {
-      const map = mapRef.current?.getMap();
-      if (!map) return;
+      pendingMouseMoveRef.current = { point: event.point, features: event.features };
+      if (mouseMoveRafRef.current !== null) return;
+      mouseMoveRafRef.current = requestAnimationFrame(() => {
+        mouseMoveRafRef.current = null;
+        const latest = pendingMouseMoveRef.current;
+        pendingMouseMoveRef.current = null;
+        if (!latest) return;
+        const map = mapRef.current?.getMap();
+        if (!map) return;
 
-      if (measureMode !== 'none') {
-        if (hoveredIdRef.current !== null && map.getSource('communes-mvt-src')) {
-          map.setFeatureState({ source: 'communes-mvt-src', sourceLayer: 'communes', id: hoveredIdRef.current }, { hover: false });
-          hoveredIdRef.current = null;
+        if (measureMode !== 'none') {
+          if (hoveredIdRef.current !== null && map.getSource('communes-mvt-src')) {
+            map.setFeatureState({ source: 'communes-mvt-src', sourceLayer: 'communes', id: hoveredIdRef.current }, { hover: false });
+            hoveredIdRef.current = null;
+          }
+          if (hoveredPlaceKeyRef.current !== null) {
+            hoveredPlaceKeyRef.current = null;
+            setHoveredPlace(null);
+          }
+          map.getCanvas().style.cursor = 'crosshair';
+          return;
         }
-        if (hoveredPlaceKeyRef.current !== null) {
-          hoveredPlaceKeyRef.current = null;
-          setHoveredPlace(null);
-        }
-        map.getCanvas().style.cursor = 'crosshair';
-        return;
-      }
 
-      const canPickPlace =
-        moduleMode === 'places'
-        && (isPointInspectMode || (isPlaceEditMode && proposalMode === 'none' && !isRelocating));
-      const suppressCommuneHover = isPointInspectMode || isPlaceEditMode || proposalMode !== 'none' || isRelocating;
+        const canPickPlace =
+          moduleMode === 'places'
+          && (isPointInspectMode || (isPlaceEditMode && proposalMode === 'none' && !isRelocating));
+        const suppressCommuneHover = isPointInspectMode || isPlaceEditMode || proposalMode !== 'none' || isRelocating;
 
-      const placeMatch = canPickPlace
-        ? findExactPlaceAtPoint(map, event.point, activePlaceGroups)
-        : null;
-      const nextPlaceKey = placeMatch ? `${placeMatch.source_table}:${placeMatch.id}` : null;
-      if (nextPlaceKey !== hoveredPlaceKeyRef.current) {
-        hoveredPlaceKeyRef.current = nextPlaceKey;
-        setHoveredPlace(placeMatch);
-      }
-
-      const feature = event.features?.[0];
-      const nextCommuneId =
-        !suppressCommuneHover && feature?.layer?.id === 'communes-fill'
-          ? (feature?.properties?.ma_xa ?? feature?.id ?? null)
+        const placeMatch = canPickPlace
+          ? findExactPlaceAtPoint(map, latest.point, activePlaceGroups)
           : null;
+        const nextPlaceKey = placeMatch ? `${placeMatch.source_table}:${placeMatch.id}` : null;
+        if (nextPlaceKey !== hoveredPlaceKeyRef.current) {
+          hoveredPlaceKeyRef.current = nextPlaceKey;
+          setHoveredPlace(placeMatch);
+        }
 
-      if (hoveredIdRef.current !== null && hoveredIdRef.current !== nextCommuneId && map.getSource('communes-mvt-src')) {
-        map.setFeatureState({ source: 'communes-mvt-src', sourceLayer: 'communes', id: hoveredIdRef.current }, { hover: false });
-      }
-      if (nextCommuneId !== null && hoveredIdRef.current !== nextCommuneId && map.getSource('communes-mvt-src')) {
-        map.setFeatureState({ source: 'communes-mvt-src', sourceLayer: 'communes', id: nextCommuneId }, { hover: true });
-      }
-      hoveredIdRef.current = nextCommuneId;
+        const feature = latest.features?.[0];
+        const nextCommuneId =
+          !suppressCommuneHover && feature?.layer?.id === 'communes-fill'
+            ? (feature?.properties?.ma_xa ?? feature?.id ?? null)
+            : null;
 
-      const canPickProposal =
-        showMyProposals
-        && !isPointInspectMode
-        && proposalMode === 'none'
-        && !isRelocating;
-      const proposalLayers = canPickProposal
-        ? ['proposals-point', 'proposals-line', 'batch-preview-point', 'batch-preview-line'].filter((id) => Boolean(map.getLayer(id)))
-        : [];
-      const proposalHit = proposalLayers.length > 0
-        ? map.queryRenderedFeatures(
-            [[event.point.x - 6, event.point.y - 6], [event.point.x + 6, event.point.y + 6]],
-            { layers: proposalLayers }
-          ).length > 0
-        : false;
+        if (hoveredIdRef.current !== null && hoveredIdRef.current !== nextCommuneId && map.getSource('communes-mvt-src')) {
+          map.setFeatureState({ source: 'communes-mvt-src', sourceLayer: 'communes', id: hoveredIdRef.current }, { hover: false });
+        }
+        if (nextCommuneId !== null && hoveredIdRef.current !== nextCommuneId && map.getSource('communes-mvt-src')) {
+          map.setFeatureState({ source: 'communes-mvt-src', sourceLayer: 'communes', id: nextCommuneId }, { hover: true });
+        }
+        hoveredIdRef.current = nextCommuneId;
 
-      map.getCanvas().style.cursor = proposalHit || placeMatch
-        ? 'pointer'
-        : isPointInspectMode || showChangeZones || proposalMode !== 'none'
-          ? 'crosshair'
-          : nextCommuneId !== null
-            ? 'pointer'
-            : '';
+        const canPickProposal =
+          showMyProposals
+          && !isPointInspectMode
+          && proposalMode === 'none'
+          && !isRelocating;
+        const proposalLayers = canPickProposal
+          ? ['proposals-point', 'proposals-line', 'batch-preview-point', 'batch-preview-line'].filter((id) => Boolean(map.getLayer(id)))
+          : [];
+        const proposalHit = proposalLayers.length > 0
+          ? map.queryRenderedFeatures(
+              [[latest.point.x - 6, latest.point.y - 6], [latest.point.x + 6, latest.point.y + 6]],
+              { layers: proposalLayers }
+            ).length > 0
+          : false;
+
+        map.getCanvas().style.cursor = proposalHit || placeMatch
+          ? 'pointer'
+          : isPointInspectMode || showChangeZones || proposalMode !== 'none'
+            ? 'crosshair'
+            : nextCommuneId !== null
+              ? 'pointer'
+              : '';
+      });
     },
     [moduleMode, activePlaceGroups, isPointInspectMode, isPlaceEditMode, showMyProposals, showChangeZones, proposalMode, isRelocating, measureMode]
   );
 
   const handleMouseLeave = useCallback(() => {
+    if (mouseMoveRafRef.current !== null) {
+      cancelAnimationFrame(mouseMoveRafRef.current);
+      mouseMoveRafRef.current = null;
+    }
+    pendingMouseMoveRef.current = null;
     const map = mapRef.current?.getMap();
     if (!map) return;
     if (hoveredIdRef.current !== null && map.getSource('communes-mvt-src')) {
@@ -1303,14 +1416,6 @@ export const MainMap: React.FC = () => {
       setHoveredPlace(null);
     }
     map.getCanvas().style.cursor = '';
-  }, []);
-
-  const showTemporaryNotice = useCallback((message: string) => {
-    setOutsideNotice(message);
-    if (outsideTimerRef.current) clearTimeout(outsideTimerRef.current);
-    outsideTimerRef.current = setTimeout(() => {
-      setOutsideNotice(null);
-    }, 2800);
   }, []);
 
   const handleCopyCoord = useCallback(async (text: string, kind: 'dd' | 'dms') => {
@@ -1335,7 +1440,7 @@ export const MainMap: React.FC = () => {
       for (const group of activePlaceGroups) {
         const meta = PLACE_LAYER_META[group];
         if (meta.geomKind === 'line') {
-          layers.push(`place-line-hit-${group}`, `place-line-${group}`, `place-line-lbl-${group}`);
+          layers.push(`place-line-${group}`, `place-line-lbl-${group}`);
         } else {
           layers.push(`place-pt-${group}`, `place-lbl-${group}`);
         }
@@ -1457,7 +1562,7 @@ export const MainMap: React.FC = () => {
             setReshapeParts(null);
             setReshapeChangeCount(0);
             setLineEditKind(null);
-            setAppliedLineMeta({});
+            setBaseLineMeta({});
             setTenDoan2('');
             setMergeTarget(null);
             setDraftState({ mode: 'none', point: null, line: [], relocating: false });
@@ -1619,19 +1724,25 @@ export const MainMap: React.FC = () => {
             showTemporaryNotice('Vui lòng đăng nhập để xem đầy đủ thuộc tính và gửi đề xuất.');
             return;
           }
+          featureClickAbortRef.current?.abort();
+          const controller = new AbortController();
+          featureClickAbortRef.current = controller;
           try {
             const res = await fetch(apiUrl(`/api/places/feature/${hitTable}/${hitId}`), {
+              signal: controller.signal,
               headers: { Authorization: `Bearer ${authToken}` }
             });
+            if (controller.signal.aborted) return;
             if (res.ok) {
               const payload = (await res.json()) as { data?: SelectedPlaceFeature };
+              if (controller.signal.aborted) return;
               if (payload.data) {
                 setDraftState({ mode: 'none', point: null, line: [], relocating: false });
                 setEditingProposal(null);
                 setSelectedProposal(null);
                 setProposalAction('sua');
                 setLineEditKind(null);
-                setAppliedLineMeta({});
+                setBaseLineMeta({});
                 setTenDoan2('');
                 setGeometryHistory([]);
                 setReshapeParts(null);
@@ -1648,7 +1759,8 @@ export const MainMap: React.FC = () => {
                 : `Không tải được chi tiết đối tượng (HTTP ${res.status}).`
             );
             return;
-          } catch {
+          } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError') return;
             showTemporaryNotice('Không kết nối được API chi tiết đối tượng.');
             return;
           }
@@ -1708,7 +1820,7 @@ export const MainMap: React.FC = () => {
   const resetAllEditState = useCallback(() => {
     resetEditToolState();
     setGeometryHistory([]);
-    setAppliedLineMeta({});
+    setBaseLineMeta({});
     setTenDoan2('');
     setEditingProposal(null);
     setProposalAction('sua');
@@ -1751,17 +1863,20 @@ export const MainMap: React.FC = () => {
       nextGeom: GeoJSON.Geometry,
       meta: { kind: LineEditKind; mergeTargetId?: number; tenDoan2?: string }
     ) => {
-      setGeometryHistory((prev) => [...prev, nextGeom]);
-      setAppliedLineMeta((prev) => ({
-        kind: meta.kind ?? prev.kind,
-        mergeTargetId: meta.mergeTargetId ?? prev.mergeTargetId,
-        tenDoan2: meta.tenDoan2 !== undefined ? meta.tenDoan2 : prev.tenDoan2
-      }));
+      setGeometryHistory((prev) => {
+        const prevMeta = prev.length > 0 ? prev[prev.length - 1].meta : baseLineMeta;
+        const nextMeta = {
+          kind: meta.kind ?? prevMeta.kind,
+          mergeTargetId: meta.mergeTargetId ?? prevMeta.mergeTargetId,
+          tenDoan2: meta.tenDoan2 !== undefined ? meta.tenDoan2 : prevMeta.tenDoan2
+        };
+        return [...prev, { geometry: nextGeom, meta: nextMeta }];
+      });
       resetEditToolState();
       setProposalMode('none');
       showTemporaryNotice('Đã xác nhận bước chỉnh sửa hình học. Có thể sửa tiếp hoặc Gửi đề xuất.');
     },
-    [resetEditToolState, setProposalMode, showTemporaryNotice]
+    [baseLineMeta, resetEditToolState, setProposalMode, showTemporaryNotice]
   );
 
   const removeReshapeVertex = useCallback(
@@ -1781,6 +1896,28 @@ export const MainMap: React.FC = () => {
     [reshapeParts, showTemporaryNotice]
   );
 
+  const handleInsertReshapeMidpoint = useCallback((pIdx: number, vIdx: number, pt: LngLat) => {
+    setReshapeParts((prev) => {
+      if (!prev || !prev[pIdx]) return prev;
+      return prev.map((part, idx) =>
+        idx === pIdx ? [...part.slice(0, vIdx + 1), pt, ...part.slice(vIdx + 1)] : part
+      );
+    });
+    setReshapeChangeCount((c) => c + 1);
+  }, []);
+
+  const handleMoveReshapeVertex = useCallback((pIdx: number, vIdx: number, pt: LngLat, commit: boolean) => {
+    setReshapeParts((prev) => {
+      if (!prev || !prev[pIdx]) return prev;
+      return prev.map((part, idx) =>
+        idx === pIdx ? part.map((item, j) => (j === vIdx ? pt : item)) : part
+      );
+    });
+    if (commit) {
+      setReshapeChangeCount((c) => c + 1);
+    }
+  }, []);
+
   const lastSyncedZoomRef = useRef<number>(8.5);
   const syncZoom = useCallback(
     (rawZoom: number) => {
@@ -1797,17 +1934,8 @@ export const MainMap: React.FC = () => {
   const handleMapLoad = useCallback(() => {
     const map = mapRef.current?.getMap();
     if (map) {
-      map.fitBounds(PROVINCE_BOUNDS, { padding: 32, duration: 0 });
       syncZoom(map.getZoom());
       syncMapBounds();
-      const canvas = map.getCanvas();
-      canvas.addEventListener('webglcontextlost', (e) => {
-        e.preventDefault();
-        setWebglError('Trình duyệt bị mất ngữ cảnh WebGL (GPU yếu hoặc tắt Tăng tốc phần cứng). Hãy chuyển về 2D hoặc bật Hardware Acceleration.');
-      });
-      canvas.addEventListener('webglcontextrestored', () => {
-        setWebglError(null);
-      });
     }
     setMapLoaded(true);
   }, [syncZoom, syncMapBounds]);
@@ -1853,7 +1981,7 @@ export const MainMap: React.FC = () => {
         onUndoGeometryStep={() => setGeometryHistory((prev) => prev.slice(0, -1))}
         onResetGeometry={() => {
           setGeometryHistory([]);
-          setAppliedLineMeta({});
+          setBaseLineMeta({});
           setTenDoan2('');
           resetEditToolState();
           setProposalMode('none');
@@ -1911,68 +2039,87 @@ export const MainMap: React.FC = () => {
           }}
           onApprove={async () => {
             if (!authToken) return;
-            const res = await fetch(apiUrl(`/api/admin/import/batches/${batchPreview.meta.id}/approve`), {
-              method: 'POST',
-              headers: { Authorization: `Bearer ${authToken}` }
-            });
-            const data = (await res.json().catch(() => ({}))) as {
-              error?: string;
-              previous_count?: number;
-              inserted_count?: number;
-              nguoi_duyet?: string;
-              ngay_duyet?: string;
-              archived_proposals_count?: number;
-            };
-            if (!res.ok) {
-              showTemporaryNotice(data.error || 'Phê duyệt lô thất bại.');
-              return;
-            }
-            setBatchPreview((prev) => (prev ? {
-              ...prev,
-              meta: {
-                ...prev.meta,
-                trang_thai: 'da_duyet',
-                nguoi_duyet: data.nguoi_duyet || authUser?.ho_ten || prev.meta.nguoi_duyet,
-                ngay_duyet: data.ngay_duyet || new Date().toISOString()
+            try {
+              const res = await fetch(apiUrl(`/api/admin/import/batches/${batchPreview.meta.id}/approve`), {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${authToken}` }
+              });
+              const data = (await res.json().catch(() => ({}))) as {
+                error?: string;
+                previous_count?: number;
+                inserted_count?: number;
+                nguoi_duyet?: string;
+                ngay_duyet?: string;
+                archived_proposals_count?: number;
+              };
+              if (res.status === 401) {
+                setSessionNotice(data.error || 'Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.');
+                logout(false);
+                return;
               }
-            } : null));
-            fetchDataStatus();
-            fetchProposals();
-            try { window.localStorage.setItem('webgis_portal_sync', String(Date.now())); } catch { /* ignore */ }
-            const archivedNote = data.archived_proposals_count
-              ? `, tự động chuyển ${data.archived_proposals_count} đề xuất sang Đã xử lý`
-              : '';
-            showTemporaryNotice(
-              `Dữ liệu đã được phê duyệt và cập nhật (${data.previous_count ?? 0} → ${data.inserted_count ?? 0} dòng), đã xóa file tạm${archivedNote}.`
-            );
+              if (!res.ok) {
+                showTemporaryNotice(data.error || 'Phê duyệt lô thất bại.');
+                return;
+              }
+              setBatchPreview((prev) => (prev ? {
+                ...prev,
+                meta: {
+                  ...prev.meta,
+                  trang_thai: 'da_duyet',
+                  nguoi_duyet: data.nguoi_duyet || authUser?.ho_ten || prev.meta.nguoi_duyet,
+                  ngay_duyet: data.ngay_duyet || new Date().toISOString()
+                }
+              } : null));
+              setPlaceTileVersion((v) => v + 1);
+              fetchDataStatus();
+              fetchProposals();
+              try { window.localStorage.setItem('webgis_portal_sync', String(Date.now())); } catch { /* ignore */ }
+              const archivedNote = data.archived_proposals_count
+                ? `, tự động chuyển ${data.archived_proposals_count} đề xuất sang Đã xử lý`
+                : '';
+              showTemporaryNotice(
+                `Dữ liệu đã được phê duyệt và cập nhật (${data.previous_count ?? 0} → ${data.inserted_count ?? 0} dòng), đã xóa file tạm${archivedNote}.`
+              );
+            } catch {
+              showTemporaryNotice('Không thể kết nối máy chủ khi phê duyệt lô.');
+            }
           }}
           onReject={async (reason) => {
             if (!authToken) return;
-            const res = await fetch(apiUrl(`/api/admin/import/batches/${batchPreview.meta.id}/reject`), {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
-              body: JSON.stringify({ ly_do_tu_choi: reason })
-            });
-            const data = (await res.json().catch(() => ({}))) as {
-              error?: string;
-              data?: { nguoi_duyet?: string; ngay_duyet?: string };
-            };
-            if (!res.ok) {
-              showTemporaryNotice(data.error || 'Từ chối lô thất bại.');
-              return;
-            }
-            setBatchPreview((prev) => (prev ? {
-              ...prev,
-              meta: {
-                ...prev.meta,
-                trang_thai: 'tu_choi',
-                ly_do_tu_choi: reason,
-                nguoi_duyet: data.data?.nguoi_duyet || authUser?.ho_ten || prev.meta.nguoi_duyet,
-                ngay_duyet: data.data?.ngay_duyet || new Date().toISOString()
+            try {
+              const res = await fetch(apiUrl(`/api/admin/import/batches/${batchPreview.meta.id}/reject`), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+                body: JSON.stringify({ ly_do_tu_choi: reason })
+              });
+              const data = (await res.json().catch(() => ({}))) as {
+                error?: string;
+                data?: { nguoi_duyet?: string; ngay_duyet?: string };
+              };
+              if (res.status === 401) {
+                setSessionNotice(data.error || 'Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.');
+                logout(false);
+                return;
               }
-            } : null));
-            try { window.localStorage.setItem('webgis_portal_sync', String(Date.now())); } catch { /* ignore */ }
-            showTemporaryNotice(`Đã từ chối lô #${batchPreview.meta.id}.`);
+              if (!res.ok) {
+                showTemporaryNotice(data.error || 'Từ chối lô thất bại.');
+                return;
+              }
+              setBatchPreview((prev) => (prev ? {
+                ...prev,
+                meta: {
+                  ...prev.meta,
+                  trang_thai: 'tu_choi',
+                  ly_do_tu_choi: reason,
+                  nguoi_duyet: data.data?.nguoi_duyet || authUser?.ho_ten || prev.meta.nguoi_duyet,
+                  ngay_duyet: data.data?.ngay_duyet || new Date().toISOString()
+                }
+              } : null));
+              try { window.localStorage.setItem('webgis_portal_sync', String(Date.now())); } catch { /* ignore */ }
+              showTemporaryNotice(`Đã từ chối lô #${batchPreview.meta.id}.`);
+            } catch {
+              showTemporaryNotice('Không thể kết nối máy chủ khi từ chối lô.');
+            }
           }}
           onExit={() => {
             setBatchPreview(null);
@@ -2272,8 +2419,12 @@ export const MainMap: React.FC = () => {
           onSubmitted={() => {
             setShowMyProposals(true);
             fetchProposals();
-            if (liveEditingProposal) {
-              setGeometryHistory([]);
+            setGeometryHistory([]);
+            setBaseLineMeta({});
+            if (!liveEditingProposal) {
+              setSelectedPlaceFeature(null);
+              setProposalMode('none');
+              resetAllEditState();
             }
           }}
           onClose={() => {
@@ -2287,6 +2438,7 @@ export const MainMap: React.FC = () => {
 
       {moduleMode === 'places' && liveSelectedProposal && !liveEditingProposal && (
         <ProposalDetailCard
+          key={`${liveSelectedProposal.kind}-${liveSelectedProposal.id}`}
           proposal={liveSelectedProposal}
           userRole={userRole}
           authToken={authToken}
@@ -2304,7 +2456,7 @@ export const MainMap: React.FC = () => {
             resetEditToolState();
             setGeometryHistory([]);
             setProposalAction(liveSelectedProposal.loai_thao_tac);
-            setAppliedLineMeta({
+            setBaseLineMeta({
               kind: rawKind,
               mergeTargetId: Number.isFinite(rawMerge) ? rawMerge : undefined,
               tenDoan2: rawTen2 || undefined
@@ -2434,32 +2586,7 @@ export const MainMap: React.FC = () => {
       >
         <NavigationControl key={isTerrain3D ? 'nav-3d' : 'nav-2d'} position="top-right" visualizePitch={isTerrain3D} />
 
-        {/* Chỉ mount nguồn raster khi thực sự bật để giảm mạnh tải mạng/RAM GPU trên máy khác.
-            Nguồn 'terrain-dem' được quản lý nguyên tử trong useEffect phía trên để tránh unmount trước setTerrain(null). */}
-        {showHillshade && (
-          <Source
-            id="terrain-hillshade-src"
-            type="raster-dem"
-            tiles={[absApiUrl('/tiles/terrain/{z}/{x}/{y}.png?v=3')]}
-            encoding="mapbox"
-            tileSize={256}
-            minzoom={7}
-            maxzoom={14}
-            bounds={RASTER_BOUNDS}
-          >
-            <Layer
-              id="terrain-hillshade"
-              type="hillshade"
-              beforeId="raster-top-anchor"
-              paint={{
-                'hillshade-exaggeration': 0.55,
-                'hillshade-shadow-color': '#1e293b',
-                'hillshade-highlight-color': '#fefce8',
-                'hillshade-accent-color': '#0f766e'
-              }}
-            />
-          </Source>
-        )}
+        {/* Nguồn 'terrain-dem' (dùng chung cho 3D Terrain và Hillshade) được quản lý nguyên tử trong useEffect phía trên. */}
 
         {/* 3 nhóm lớp phủ raster đã chuẩn hóa (lazy-mount theo lớp đang chọn) */}
         {activeRasterLayer === 'elevation_bands' && (
@@ -2731,7 +2858,7 @@ export const MainMap: React.FC = () => {
               key={group}
               id={`place-src-${group}`}
               type="vector"
-              tiles={[absApiUrl(`/tiles/places/${group}/{z}/{x}/{y}.pbf?v=4${maXaQuery}`)]}
+              tiles={[absApiUrl(`/tiles/places/${group}/{z}/{x}/{y}.pbf?v=4&rv=${placeTileVersion}${maXaQuery}`)]}
               minzoom={Math.floor(meta.minZoom)}
               maxzoom={19}
             >
@@ -2794,25 +2921,6 @@ export const MainMap: React.FC = () => {
                     'line-color': '#f59e0b',
                     'line-width': ['interpolate', ['linear'], ['zoom'], 8, 4.0, 12, 5.5, 15, 7.0],
                     'line-opacity': 0.95
-                  }}
-                />
-              )}
-              {meta.geomKind === 'line' && (
-                <Layer
-                  id={`place-line-hit-${group}`}
-                  type="line"
-                  source-layer="places"
-                  beforeId="place-lines-top-anchor"
-                  minzoom={meta.minZoom}
-                  layout={{
-                    visibility: isPlaceEditMode || isPointInspectMode ? 'visible' : 'none',
-                    'line-join': 'round',
-                    'line-cap': 'round'
-                  }}
-                  paint={{
-                    'line-color': '#000000',
-                    'line-width': ['interpolate', ['linear'], ['zoom'], 8, 8, 12, 14, 16, 18],
-                    'line-opacity': 0.004
                   }}
                 />
               )}
@@ -3456,94 +3564,13 @@ export const MainMap: React.FC = () => {
         )}
 
         {proposalMode === 'reshape_line' && !visibleReshapeHandles.tooMany && (
-          <>
-            {visibleReshapeHandles.midpoints.map(({ pIdx, vIdx, pt }) => (
-              <Marker
-                key={`mid-${pIdx}-${vIdx}`}
-                longitude={pt[0]}
-                latitude={pt[1]}
-                anchor="center"
-                draggable
-                onDragEnd={(e) => {
-                  const nextPt: LngLat = [Number(e.lngLat.lng.toFixed(7)), Number(e.lngLat.lat.toFixed(7))];
-                  setReshapeParts((prev) => {
-                    if (!prev || !prev[pIdx]) return prev;
-                    return prev.map((part, idx) =>
-                      idx === pIdx
-                        ? [...part.slice(0, vIdx + 1), nextPt, ...part.slice(vIdx + 1)]
-                        : part
-                    );
-                  });
-                  setReshapeChangeCount((c) => c + 1);
-                }}
-              >
-                <div
-                  title="Bấm hoặc kéo để chèn đỉnh mới"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setReshapeParts((prev) => {
-                      if (!prev || !prev[pIdx]) return prev;
-                      return prev.map((part, idx) =>
-                        idx === pIdx
-                          ? [...part.slice(0, vIdx + 1), pt, ...part.slice(vIdx + 1)]
-                          : part
-                      );
-                    });
-                    setReshapeChangeCount((c) => c + 1);
-                  }}
-                  className="w-2.5 h-2.5 rounded-full bg-amber-400/85 border border-white shadow cursor-pointer hover:scale-125 transition-transform"
-                />
-              </Marker>
-            ))}
-            {visibleReshapeHandles.vertices.map(({ pIdx, vIdx, pt }) => (
-              <Marker
-                key={`v-${pIdx}-${vIdx}`}
-                longitude={pt[0]}
-                latitude={pt[1]}
-                anchor="center"
-                draggable
-                onDrag={(e) => {
-                  const nextPt: LngLat = [Number(e.lngLat.lng.toFixed(7)), Number(e.lngLat.lat.toFixed(7))];
-                  setReshapeParts((prev) => {
-                    if (!prev || !prev[pIdx]) return prev;
-                    return prev.map((part, idx) =>
-                      idx === pIdx
-                        ? part.map((item, j) => (j === vIdx ? nextPt : item))
-                        : part
-                    );
-                  });
-                }}
-                onDragEnd={(e) => {
-                  const nextPt: LngLat = [Number(e.lngLat.lng.toFixed(7)), Number(e.lngLat.lat.toFixed(7))];
-                  setReshapeParts((prev) => {
-                    if (!prev || !prev[pIdx]) return prev;
-                    return prev.map((part, idx) =>
-                      idx === pIdx
-                        ? part.map((item, j) => (j === vIdx ? nextPt : item))
-                        : part
-                    );
-                  });
-                  setReshapeChangeCount((c) => c + 1);
-                }}
-              >
-                <div
-                  title="Kéo để nắn vị trí đỉnh · Chuột phải hoặc double-click để xóa đỉnh"
-                  onClick={(e) => e.stopPropagation()}
-                  onDoubleClick={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    removeReshapeVertex(pIdx, vIdx);
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    removeReshapeVertex(pIdx, vIdx);
-                  }}
-                  className="w-3.5 h-3.5 rounded-full bg-white border-2 border-[#0f766e] shadow-md cursor-move hover:scale-125 transition-transform"
-                />
-              </Marker>
-            ))}
-          </>
+          <ReshapeMarkers
+            midpoints={visibleReshapeHandles.midpoints}
+            vertices={visibleReshapeHandles.vertices}
+            onInsertMidpoint={handleInsertReshapeMidpoint}
+            onMoveVertex={handleMoveReshapeVertex}
+            onRemoveVertex={removeReshapeVertex}
+          />
         )}
       </MapGL>
     </main>

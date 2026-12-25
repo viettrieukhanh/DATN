@@ -16,7 +16,7 @@ Tài liệu hợp nhất từ A–Z để dựng lại toàn bộ **WebGIS Thái
 ## 2. Tải mã nguồn & Chép dữ liệu ngoài Git
 
 ### Bước 2.1 — Clone mã nguồn
-Khuyến nghị đặt đúng đường dẫn **`D:\DATN`** (một số script như `seed_users.js` đang trỏ đường dẫn này):
+Khuyến nghị đặt tại **`D:\DATN`**:
 ```powershell
 git clone https://github.com/viettrieukhanh/DATN.git D:\DATN
 cd D:\DATN
@@ -59,7 +59,6 @@ npm --prefix map install
    - `PORT=3001`
    - `ADMIN_SECRET_KEY=<chuỗi bí mật mạnh ngẫu nhiên>`
    - `ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3001`
-   - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` *(tùy chọn, dùng cho `server/scripts/monitor_bot.js`)*
 2. Sao chép `map/.env.example` → **`map/.env`**, điền:
    - `VITE_MAP4D_API_KEY=<key Map4D riêng>` *(bỏ trống thì nút Map4D tự mờ, không lỗi)*
 
@@ -77,7 +76,7 @@ npm --prefix map install
    ```powershell
    node server/scripts/database/seed_users.js
    ```
-   *(Lưu mật khẩu tạm in ra màn hình, đổi ngay trong `/admin`. Nếu clone khác `D:\DATN`, sửa 2 đường dẫn tuyệt đối trong `seed_users.js` trước khi chạy.)*
+   *(Lưu mật khẩu tạm in ra màn hình, đổi ngay trong `/admin`.)*
 
 ---
 
@@ -88,12 +87,11 @@ npm --prefix server test
 npm --prefix map run lint
 npm --prefix map run build
 ```
-Kỳ vọng: Backend **`23/23`** unit test pass, Frontend lint `0 warnings, 0 errors`, build pass.
+Kỳ vọng: Backend **`29/29`** unit test pass, Frontend lint `0 warnings, 0 errors`, build pass.
 
 - Khởi chạy dev (tự reload FE `:5173` + BE `:3001`): `CHAY_DU_AN.bat`
 - Dừng hệ thống: `DUNG_DU_AN.bat`
 - Chia sẻ Internet (Production / Cloudflare / Ngrok): `CHIA_SE.bat`
-- Deploy máy chủ điện thoại RMX2032: `DIEN_THOAI.bat`
 - Kiểm tra nhanh:
   - `http://localhost:3001/health` → `{"status":"ok","database":"connected"}`
   - `http://localhost:3001/api/system/data-status` → trạng thái các bảng `DATN_TN`

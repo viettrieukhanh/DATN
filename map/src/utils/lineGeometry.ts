@@ -80,6 +80,7 @@ function projectPointOntoSegment(p: LngLat, a: LngLat, b: LngLat): { pt: LngLat;
 export interface SplitLineResult {
   partA: LngLat[];
   partB: LngLat[];
+  otherParts: LngLat[][];
   cutPoint: LngLat;
   distMeters: number;
 }
@@ -120,6 +121,7 @@ export function splitLineAtPoint(
   return {
     partA,
     partB,
+    otherParts: parts.filter((_, idx) => idx !== bestPartIdx),
     cutPoint: bestProj.pt,
     distMeters: bestProj.dist
   };
