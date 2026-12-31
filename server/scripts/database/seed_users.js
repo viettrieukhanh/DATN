@@ -28,7 +28,7 @@ const MIGRATE_ROLES_AND_BATCHES_SQL = `
     END IF;
     ALTER TABLE nguoi_dung
       ADD CONSTRAINT nguoi_dung_vai_tro_check
-      CHECK (vai_tro IN ('dia_chinh', 'kiem_lam', 'bien_tap', 'quan_ly', 'quan_tri', 'giao_vien'));
+      CHECK (vai_tro IN ('dia_chinh', 'kiem_lam', 'bien_tap', 'quan_ly', 'quan_tri'));
 
     ALTER TABLE nguoi_dung ADD COLUMN IF NOT EXISTS active_session_id VARCHAR(64);
     ALTER TABLE nguoi_dung ADD COLUMN IF NOT EXISTS session_last_seen TIMESTAMPTZ;

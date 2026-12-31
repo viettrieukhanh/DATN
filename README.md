@@ -21,6 +21,7 @@ Khung dự án được tái cấu trúc theo [KE_HOACH_PHAT_TRIEN_HE_THONG.md](
 
 *(Giữ tối đa **10 mốc gần nhất**, xem toàn bộ lịch sử tại [GitHub Commits](https://github.com/viettrieukhanh/DATN/commits/main).)*
 
+- **2026-12-31** — Xây dựng cổng quản trị React (`/admin`, `/xu-ly`, `/phe-duyet`) và phân tích rừng `/kiem-lam` (chuỗi 2017–2025, điểm nóng, vùng đệm địa danh); bổ sung mặt cắt cao độ, `ToolsRibbon`, đổi mật khẩu, chuẩn hóa 5 vai trò nội bộ (bỏ `x-admin-key`), script nạp thống kê & vận hành/sao lưu Windows (`37/37` test).
 - **2026-12-25** — Nâng cấp WebSocket phiên tức thì (`/ws/session`), xuất Shapefile (`.zip`) chuẩn ArcGIS, khóa FK `nguoi_gui_id` & tọa độ lịch sử, tối ưu bảo mật/hiệu năng/GeoJSON 1 transaction, tách `admin.js`/`admin.css` offline và dọn script điện thoại/bot Telegram (30/30 test).
 - **2026-12-25** — Bổ sung mục **Cập nhật mới nhất** (tối đa 10 mốc) trong `README.md` và quy ước cập nhật khi commit trong `AGENTS.md`.
 - **2026-12-25** — Hợp nhất hướng dẫn cài đặt máy mới trong [SETUP.md](SETUP.md) (DB `DATN_TN`, 5 tài khoản nội bộ, 23/23 test, lệnh chép/clone plugin AI).

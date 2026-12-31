@@ -7,7 +7,7 @@
     const LINE_TABLE_OPTIONS = ['kx_tuyen', 'tv_tuyen'];
     const ROLE_LABELS = {
       dia_chinh: 'Địa chính', bien_tap: 'Xử lý địa danh', quan_ly: 'Cán bộ quản lý',
-      kiem_lam: 'Kiểm lâm', quan_tri: 'Quản trị viên', giao_vien: 'Chỉ xem'
+      kiem_lam: 'Kiểm lâm', quan_tri: 'Quản trị viên'
     };
     const STATUS_META = {
       cho_xu_ly: { label: 'Chờ xử lý', cls: 'bg-amber-100 text-amber-800' },
@@ -64,7 +64,7 @@
     let proposalPage = 1;
     let userPage = 1;
 
-    const loginSection = document.getElementById('login-section');
+    const portalErrorSection = document.getElementById('portal-error-section');
     const portalContent = document.getElementById('portal-content');
     const logoutBtn = document.getElementById('logout-btn');
     const usersSection = document.getElementById('users-section');
@@ -117,7 +117,7 @@
 
     function showPortal(user) {
       currentUser = user;
-      loginSection.classList.add('hidden');
+      portalErrorSection.classList.add('hidden');
       portalContent.classList.remove('hidden');
       portalContent.classList.add('flex', 'flex-col', 'gap-6');
       logoutBtn.classList.remove('hidden');
@@ -268,96 +268,59 @@
       window.location.href = getMapHomeUrl();
     });
 
-    function showLogin(msg) {
+    function buildMapRedirectUrl(queryParams = {}) {
+      const target = new URL(getMapHomeUrl(), window.location.origin);
+      for (const [key, val] of Object.entries(queryParams)) {
+        if (val !== undefined && val !== null && String(val) !== '') {
+          target.searchParams.set(key, String(val));
+        }
+      }
+      return target.toString();
+    }
+
+    function showPortalError(msg) {
       currentUser = null;
       stopPortalTimers();
-      loginSection.classList.remove('hidden');
       portalContent.classList.add('hidden');
       portalContent.classList.remove('flex', 'flex-col', 'gap-6');
       logoutBtn.classList.add('hidden');
-      const errEl = document.getElementById('login-err');
-      if (msg) {
-        errEl.textContent = msg;
-        errEl.classList.remove('hidden');
-      } else {
-        errEl.classList.add('hidden');
-      }
+      portalErrorSection.classList.remove('hidden');
+      document.getElementById('portal-error-msg').textContent = msg;
+      document.getElementById('portal-error-back-link').href = getMapHomeUrl();
     }
 
     async function checkSession() {
-      if (!authToken) return showLogin('');
+      if (!authToken) {
+        window.location.replace(buildMapRedirectUrl({ login: '1', next: location.pathname }));
+        return;
+      }
       try {
         const res = await fetch('/api/auth/me', { headers: { Authorization: `Bearer ${authToken}` } });
         if (res.status === 401 || res.status === 403) {
           clearAuthToken();
           authToken = '';
-          return showLogin('');
+          window.location.replace(buildMapRedirectUrl({ login: '1', next: location.pathname }));
+          return;
         }
         if (!res.ok) {
-          return showLogin('Máy chủ tạm thời gián đoạn, vui lòng tải lại sau ít giây.');
+          showPortalError('Máy chủ tạm thời gián đoạn, vui lòng thử lại sau ít giây.');
+          return;
         }
         const data = await res.json().catch(() => ({}));
         if (data.user && (data.user.vai_tro === 'quan_tri' || data.user.vai_tro === 'quan_ly' || data.user.vai_tro === 'bien_tap')) {
           saveAuthToken(authToken, data.user.vai_tro);
           return showPortal(data.user);
         }
-        return showLogin('Tài khoản hiện tại không có quyền vào cổng Xử lý GIS / Quản lý / Quản trị.');
+        window.location.replace(buildMapRedirectUrl({ portal_denied: '1' }));
+        return;
       } catch {
-        return showLogin('Không kết nối được tới máy chủ API.');
+        showPortalError('Không kết nối được tới máy chủ API.');
       }
     }
 
-    const forceLoginBox = document.getElementById('force-login-box');
-    const loginSubmitBtn = document.getElementById('login-submit-btn');
-
-    function setForceLoginVisible(visible) {
-      forceLoginBox.classList.toggle('hidden', !visible);
-      loginSubmitBtn.classList.toggle('hidden', visible);
-    }
-
-    async function submitPortalLogin(force = false) {
-      const username = document.getElementById('login-username').value.trim();
-      const password = document.getElementById('login-password').value;
-      try {
-        const res = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username, password, force })
-        });
-        const data = await res.json();
-        if (res.status === 409 && data.code === 'SESSION_ACTIVE') {
-          setForceLoginVisible(true);
-          return showLogin(data.error || 'Tài khoản này đang được sử dụng ở nơi khác.');
-        }
-        if (!res.ok || !data.token) {
-          setForceLoginVisible(false);
-          return showLogin(data.error || 'Đăng nhập thất bại.');
-        }
-        if (data.user.vai_tro !== 'quan_tri' && data.user.vai_tro !== 'quan_ly' && data.user.vai_tro !== 'bien_tap') {
-          setForceLoginVisible(false);
-          return showLogin('Chỉ tài khoản Biên tập, Cán bộ quản lý hoặc Quản trị viên mới được phép truy cập trang này.');
-        }
-        setForceLoginVisible(false);
-        authToken = data.token;
-        saveAuthToken(authToken, data.user.vai_tro);
-        document.getElementById('login-password').value = '';
-        showPortal(data.user);
-      } catch {
-        showLogin('Lỗi kết nối máy chủ.');
-      }
-    }
-
-    document.getElementById('login-form').addEventListener('submit', (e) => {
-      e.preventDefault();
-      submitPortalLogin(false);
+    document.getElementById('portal-retry-btn').addEventListener('click', () => {
+      checkSession();
     });
-    document.getElementById('force-login-btn').addEventListener('click', () => submitPortalLogin(true));
-    document.getElementById('force-cancel-btn').addEventListener('click', () => {
-      setForceLoginVisible(false);
-      showLogin('');
-    });
-    document.getElementById('login-username').addEventListener('input', () => setForceLoginVisible(false));
-    document.getElementById('login-password').addEventListener('input', () => setForceLoginVisible(false));
 
     logoutBtn.addEventListener('click', async () => {
       const tokenToRevoke = authToken;
@@ -379,7 +342,7 @@
     });
 
     function getMapHomeUrl() {
-      return location.port === '3001' ? `${location.protocol}//${location.hostname}:5173/` : '/';
+      return '/';
     }
 
     function paginateList(items, page, size = PAGE_SIZE) {
@@ -486,7 +449,7 @@
       bien_tap: { label: 'Xử lý GIS', cls: 'bg-sky-100 text-sky-800' },
       dia_chinh: { label: 'Địa chính', cls: 'bg-emerald-100 text-emerald-800' },
       kiem_lam: { label: 'Kiểm lâm', cls: 'bg-amber-100 text-amber-800' },
-      giao_vien: { label: 'Chỉ xem', cls: 'bg-slate-100 text-slate-700' }
+      khach: { label: 'Khách', cls: 'bg-slate-100 text-slate-700' }
     };
 
     function renderMonitor(snap) {
@@ -518,7 +481,7 @@
           const isGuest = Boolean(c.is_guest || !c.user);
           const roleBadge = isGuest
             ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700">Khách</span>'
-            : `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${(MONITOR_ROLE_META[c.vai_tro] || MONITOR_ROLE_META.giao_vien).cls}">${esc((MONITOR_ROLE_META[c.vai_tro] || MONITOR_ROLE_META.giao_vien).label)}</span>`;
+            : `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold ${(MONITOR_ROLE_META[c.vai_tro] || MONITOR_ROLE_META.khach).cls}">${esc((MONITOR_ROLE_META[c.vai_tro] || MONITOR_ROLE_META.khach).label)}</span>`;
           const dot = c.online_5m
             ? '<span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1" title="Hoạt động trong 5 phút qua"></span>'
             : '<span class="inline-block w-1.5 h-1.5 rounded-full bg-slate-300 mr-1" title="Gần đây (5–60 phút)"></span>';
@@ -1219,7 +1182,7 @@
       editUserIdEl.value = String(user.id);
       document.getElementById('edit-user-subtitle').textContent = `@${user.username}`;
       editUserFullnameEl.value = user.ho_ten || '';
-      editUserRoleEl.value = user.vai_tro || 'giao_vien';
+      editUserRoleEl.value = user.vai_tro || 'dia_chinh';
       editUserRoleEl.disabled = isSelf;
       editUserRoleNoteEl.textContent = isSelf
         ? 'Không thể tự đổi vai trò của tài khoản đang đăng nhập.'

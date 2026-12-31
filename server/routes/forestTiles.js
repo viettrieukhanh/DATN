@@ -20,7 +20,9 @@ function isZxyInBounds(z, x, y) {
   return x >= 0 && y >= 0 && x < maxIdx && y < maxIdx;
 }
 
-function createForestTilesRouter({ tileLimiter } = {}) {
+const ALLOWED_SHOW_MODES = ['all', 'loss', 'gain'];
+
+function createForestTilesRouter({ pool = null, tileLimiter } = {}) {
   const router = express.Router();
 
   router.get('/tiles/terrain-layer/:layer/:z/:x/:y.png', async (req, res, next) => {
@@ -74,7 +76,7 @@ function createForestTilesRouter({ tileLimiter } = {}) {
       }
 
       const show = String(req.query.show || 'all');
-      if (!['all', 'loss', 'gain'].includes(show)) {
+      if (!ALLOWED_SHOW_MODES.includes(show)) {
         return res.status(400).json({ error: 'Tham số show phải là all, loss hoặc gain.' });
       }
       if (!isZxyInBounds(z, x, y)) {
@@ -112,12 +114,12 @@ function createForestTilesRouter({ tileLimiter } = {}) {
         || fromYear < MIN_YEAR || fromYear > MAX_YEAR
         || toYear < MIN_YEAR || toYear > MAX_YEAR
         || fromYear >= toYear
-        || !['all', 'loss', 'gain'].includes(show)
+        || !ALLOWED_SHOW_MODES.includes(show)
       ) {
         return res.status(400).json({ error: 'Tham số inspect khoảnh rừng không hợp lệ.' });
       }
 
-      const result = await inspectForestPatch(lng, lat, fromYear, toYear, show);
+      const result = await inspectForestPatch(lng, lat, fromYear, toYear, show, { pool });
       return res.json(result);
     } catch (error) {
       return next(error);

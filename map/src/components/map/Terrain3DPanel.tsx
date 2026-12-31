@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   ChevronDown,
-  ChevronUp,
   EyeOff,
   Layers,
   Mountain,
@@ -60,7 +59,9 @@ const LEGENDS: Record<'elevation_bands' | 'slope', { title: string; items: { col
  * Bảng điều khiển nổi cho chế độ địa hình 3D (Terrain-RGB) và 4 nhóm lớp phủ raster.
  */
 export const Terrain3DPanel: React.FC = () => {
-  const [expanded, setExpanded] = useState(false);
+  const expanded = useAppStore((s) => s.isLayersPanelOpen);
+  const setExpanded = useAppStore((s) => s.setLayersPanelOpen);
+  const setSidebarCollapsed = useAppStore((s) => s.setSidebarCollapsed);
   const [playingForest, setPlayingForest] = useState(false);
   const [zoneSummaryMap, setZoneSummaryMap] = useState<Record<string, ForestZonePairSummary> | null>(null);
 
@@ -73,6 +74,10 @@ export const Terrain3DPanel: React.FC = () => {
   const setShowContours = useAppStore((s) => s.setShowContours);
   const baseMapKind = useAppStore((s) => s.baseMapKind);
   const setBaseMapKind = useAppStore((s) => s.setBaseMapKind);
+  const streetProvider = useAppStore((s) => s.streetProvider);
+  const setStreetProvider = useAppStore((s) => s.setStreetProvider);
+  const satelliteProvider = useAppStore((s) => s.satelliteProvider);
+  const setSatelliteProvider = useAppStore((s) => s.setSatelliteProvider);
   const activeRasterLayer = useAppStore((s) => s.activeRasterLayer);
   const setActiveRasterLayer = useAppStore((s) => s.setActiveRasterLayer);
   const rasterOpacity = useAppStore((s) => s.rasterOpacity);
@@ -179,7 +184,7 @@ export const Terrain3DPanel: React.FC = () => {
 
   return (
     <div
-      className={`bg-white/95 backdrop-blur-sm border border-[#d8e4e0] rounded-xl shadow-lg text-xs text-[#0f241f] overflow-hidden transition-[width] duration-150 ${
+      className={`flex flex-col max-h-full bg-white border border-slate-200 rounded-2xl shadow-[0_8px_24px_rgba(15,23,42,0.09)] text-xs text-slate-900 overflow-hidden ${
         expanded ? 'w-[300px] sm:w-[320px]' : 'w-auto'
       }`}
       onMouseEnter={(e) => e.stopPropagation()}
@@ -187,28 +192,38 @@ export const Terrain3DPanel: React.FC = () => {
     >
       <button
         type="button"
-        onClick={() => setExpanded((v) => !v)}
-        className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 bg-[#edf4f2]/90 text-[13px] font-semibold text-[#0f241f] hover:bg-[#edf4f2] ${
-          expanded ? 'border-b border-[#d8e4e0]' : ''
+        onClick={() => {
+          const next = !expanded;
+          setExpanded(next);
+          if (next && typeof window !== 'undefined' && window.innerWidth < 1150) {
+            setSidebarCollapsed(true);
+          }
+        }}
+        className={`shrink-0 w-full px-3.5 py-2 flex items-center justify-between gap-2 text-[13px] font-medium text-slate-900 hover:bg-slate-50 transition-colors duration-200 ${
+          expanded ? 'border-b border-slate-200 bg-slate-50/80' : ''
         }`}
       >
         <span className="flex items-center gap-2 whitespace-nowrap">
-          <Layers className="w-4 h-4 text-[#0f766e]" />
+          <Layers className="w-4 h-4 text-emerald-700" />
           Lớp bản đồ
         </span>
-        {expanded ? <ChevronUp className="w-4 h-4 text-[#475e58]" /> : <ChevronDown className="w-4 h-4 text-[#475e58]" />}
+        <ChevronDown
+          className={`w-4 h-4 text-slate-600 transition-transform duration-200 ease-out ${
+            expanded ? 'rotate-180' : ''
+          }`}
+        />
       </button>
 
       {expanded && (
-        <div className="p-3 space-y-3 max-h-[55vh] overflow-y-auto">
-          {/* Nền bản đồ & Hillshade */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex bg-[#edf4f2] p-0.5 rounded-lg border border-[#d8e4e0]">
+        <div className="ui-slide-down p-2.5 space-y-2.5 min-h-0 overflow-y-auto">
+          {/* Nền bản đồ gốc */}
+          <div className="space-y-1.5">
+            <div className={`grid ${HAS_MAP4D_KEY ? 'grid-cols-3' : 'grid-cols-2'} bg-slate-100 p-0.5 rounded-lg border border-slate-200/80 gap-0.5`}>
               <button
                 type="button"
                 onClick={() => setBaseMapKind('street')}
                 className={`px-2 py-1 rounded-md font-medium transition-colors ${
-                  baseMapKind === 'street' ? 'bg-white text-[#0f766e] shadow-xs' : 'text-[#475e58]'
+                  baseMapKind === 'street' ? 'bg-emerald-700 text-white shadow-xs' : 'text-slate-700 hover:text-slate-900'
                 }`}
               >
                 Bản đồ
@@ -217,35 +232,92 @@ export const Terrain3DPanel: React.FC = () => {
                 type="button"
                 onClick={() => setBaseMapKind('satellite')}
                 className={`px-2 py-1 rounded-md font-medium transition-colors ${
-                  baseMapKind === 'satellite' ? 'bg-white text-[#0f766e] shadow-xs' : 'text-[#475e58]'
+                  baseMapKind === 'satellite' ? 'bg-emerald-700 text-white shadow-xs' : 'text-slate-700 hover:text-slate-900'
                 }`}
               >
                 Vệ tinh
               </button>
-              <button
-                type="button"
-                disabled={!HAS_MAP4D_KEY}
-                title={HAS_MAP4D_KEY ? 'Bản đồ nền Map4D Việt Nam' : 'Chưa cấu hình VITE_MAP4D_API_KEY trong map/.env'}
-                onClick={() => setBaseMapKind('map4d')}
-                className={`px-2 py-1 rounded-md font-medium transition-colors disabled:opacity-40 ${
-                  baseMapKind === 'map4d' ? 'bg-white text-[#0f766e] shadow-xs' : 'text-[#475e58]'
-                }`}
-              >
-                Map4D
-              </button>
+              {HAS_MAP4D_KEY && (
+                <button
+                  type="button"
+                  title="Bản đồ nền Map4D Việt Nam"
+                  onClick={() => setBaseMapKind('map4d')}
+                  className={`px-2 py-1 rounded-md font-medium transition-colors ${
+                    baseMapKind === 'map4d' ? 'bg-emerald-700 text-white shadow-xs' : 'text-slate-700 hover:text-slate-900'
+                  }`}
+                >
+                  Map4D
+                </button>
+              )}
             </div>
+
+            {(baseMapKind === 'street' || baseMapKind === 'satellite') && (
+              <div className="ui-slide-down flex items-center justify-between gap-2 rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5 text-[11px]">
+                <span className="font-medium text-slate-700 whitespace-nowrap">
+                  {baseMapKind === 'street' ? 'Nguồn bản đồ' : 'Nguồn vệ tinh'}
+                </span>
+                <div className="flex bg-white p-0.5 rounded-md border border-slate-200 gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      baseMapKind === 'street' ? setStreetProvider('google') : setSatelliteProvider('google')
+                    }
+                    className={`px-2 py-0.5 rounded font-medium transition-colors whitespace-nowrap ${
+                      (baseMapKind === 'street' ? streetProvider : satelliteProvider) === 'google'
+                        ? 'bg-emerald-700 text-white'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    Google
+                  </button>
+                  <button
+                    type="button"
+                    title={baseMapKind === 'street' ? 'ArcGIS World Topo Map' : 'ArcGIS World Imagery'}
+                    onClick={() =>
+                      baseMapKind === 'street' ? setStreetProvider('arcgis') : setSatelliteProvider('arcgis')
+                    }
+                    className={`px-2 py-0.5 rounded font-medium transition-colors whitespace-nowrap ${
+                      (baseMapKind === 'street' ? streetProvider : satelliteProvider) === 'arcgis'
+                        ? 'bg-emerald-700 text-white'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    ArcGIS
+                  </button>
+                  {baseMapKind === 'street' && (
+                    <button
+                      type="button"
+                      title="OpenStreetMap"
+                      onClick={() => setStreetProvider('osm')}
+                      className={`px-2 py-0.5 rounded font-medium transition-colors whitespace-nowrap ${
+                        streetProvider === 'osm'
+                          ? 'bg-emerald-700 text-white'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      OSM
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             <button
               type="button"
               onClick={() => setShowHillshade(!showHillshade)}
-              className={`px-2.5 py-1 rounded-lg border font-medium flex items-center gap-1 transition-colors ${
+              className={`w-full px-2.5 py-1.5 rounded-lg border font-medium flex items-center justify-between transition-colors ${
                 showHillshade
-                  ? 'bg-[#0f766e]/10 border-[#0f766e]/40 text-[#0f766e]'
-                  : 'bg-[#f4f8f7] border-[#d8e4e0] text-[#475e58]'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-slate-50 border-slate-200 text-slate-700'
               }`}
             >
-              <Sun className="w-3.5 h-3.5" />
-              Đổ bóng
+              <span className="flex items-center gap-1.5">
+                <Sun className="w-3.5 h-3.5" />
+                Đổ bóng địa hình
+              </span>
+              <span className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${showHillshade ? 'bg-emerald-700 text-white' : 'bg-slate-200 text-slate-700'}`}>
+                {showHillshade ? 'Bật' : 'Tắt'}
+              </span>
             </button>
           </div>
 
@@ -256,23 +328,23 @@ export const Terrain3DPanel: React.FC = () => {
             className={`w-full px-2.5 py-1.5 rounded-lg border font-medium flex items-center justify-between transition-colors ${
               showContours
                 ? 'bg-amber-50 border-amber-400 text-amber-900'
-                : 'bg-[#f4f8f7] border-[#d8e4e0] text-[#475e58] hover:bg-[#edf4f2]'
+                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
             }`}
           >
             <span className="flex items-center gap-1.5">
               <Waves className="w-3.5 h-3.5" />
               Đường đồng mức (40 m / 200 m)
             </span>
-            <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${showContours ? 'bg-amber-600 text-white' : 'bg-[#d8e4e0] text-[#475e58]'}`}>
+            <span className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${showContours ? 'bg-amber-600 text-white' : 'bg-slate-200 text-slate-700'}`}>
               {showContours ? 'Bật' : 'Tắt'}
             </span>
           </button>
 
           {isTerrain3D && (
-            <div className="rounded-lg bg-[#f4f8f7] border border-[#d8e4e0] p-2.5 space-y-1.5">
-              <div className="flex justify-between text-[11px] text-[#475e58]">
-                <span className="font-medium text-[#0f241f]">Độ phóng đại cao độ</span>
-                <span className="font-semibold text-[#0f766e] tabular-nums">{terrainExaggeration.toFixed(1)}×</span>
+            <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 space-y-1.5">
+              <div className="flex justify-between text-[11px] text-slate-700">
+                <span className="font-medium text-slate-900">Độ phóng đại cao độ</span>
+                <span className="font-semibold text-emerald-700 tabular-nums">{terrainExaggeration.toFixed(1)}×</span>
               </div>
               <input
                 type="range"
@@ -281,14 +353,14 @@ export const Terrain3DPanel: React.FC = () => {
                 step={0.1}
                 value={terrainExaggeration}
                 onChange={(e) => setTerrainExaggeration(Number(e.target.value))}
-                className="w-full accent-[#0f766e]"
+                className="w-full accent-emerald-700"
               />
             </div>
           )}
 
           {/* Chọn lớp phủ Raster */}
           <div className="space-y-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475e58]">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-slate-700">
               Lớp phủ phân tích
             </span>
             <div className="grid grid-cols-2 gap-1.5">
@@ -304,8 +376,8 @@ export const Terrain3DPanel: React.FC = () => {
                     }}
                     className={`px-2 py-1.5 rounded-lg border text-left font-medium flex items-center gap-1.5 transition-colors ${
                       active
-                        ? 'bg-[#0f766e] text-white border-[#0f766e]'
-                        : 'bg-white text-[#0f241f] border-[#d8e4e0] hover:bg-[#edf4f2]'
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-slate-900 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
                     {opt.icon}
@@ -318,8 +390,8 @@ export const Terrain3DPanel: React.FC = () => {
 
           {/* Điều khiển 3 chế độ Phủ rừng */}
           {activeRasterLayer === 'forest' && (
-            <div className="rounded-lg bg-[#edf4f2]/70 border border-[#0f766e]/25 p-2.5 space-y-2">
-              <div className="grid grid-cols-3 bg-white/80 p-0.5 rounded-md border border-[#d8e4e0] text-[10.5px]">
+            <div className="rounded-lg bg-slate-100/70 border border-emerald-700/25 p-2 space-y-1.5">
+              <div className="grid grid-cols-3 bg-white p-0.5 rounded-md border border-slate-200 text-[11px]">
                 {(
                   [
                     ['single', '1. Theo năm'],
@@ -336,8 +408,8 @@ export const Terrain3DPanel: React.FC = () => {
                     }}
                     className={`py-1 px-1 rounded font-medium transition-colors truncate ${
                       forestCompareMode === modeId
-                        ? 'bg-[#0f766e] text-white'
-                        : 'text-[#475e58] hover:text-[#0f241f]'
+                        ? 'bg-emerald-700 text-white'
+                        : 'text-slate-700 hover:text-slate-900'
                     }`}
                   >
                     {label}
@@ -348,7 +420,7 @@ export const Terrain3DPanel: React.FC = () => {
               {(forestCompareMode === 'pair' || forestCompareMode === 'cumulative') && (
                 <>
                   <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-                    <label className="flex flex-col gap-0.5 text-[#475e58]">
+                    <label className="flex flex-col gap-0.5 text-slate-700">
                       {forestCompareMode === 'cumulative' ? 'Năm mốc chuẩn' : 'Từ năm'}
                       <select
                         value={forestYearFrom}
@@ -360,14 +432,14 @@ export const Terrain3DPanel: React.FC = () => {
                             setActiveForestYear(nextFrom);
                           }
                         }}
-                        className="h-7 px-1.5 rounded border border-[#d8e4e0] bg-white text-[#0f241f] font-medium"
+                        className="h-7 px-1.5 rounded border border-slate-200 bg-white text-slate-900 font-medium"
                       >
                         {FOREST_YEARS.slice(0, -1).map((y) => (
                           <option key={y} value={y}>{y}</option>
                         ))}
                       </select>
                     </label>
-                    <label className="flex flex-col gap-0.5 text-[#475e58]">
+                    <label className="flex flex-col gap-0.5 text-slate-700">
                       Đến năm
                       <select
                         value={forestYearTo}
@@ -376,7 +448,7 @@ export const Terrain3DPanel: React.FC = () => {
                           const nextTo = Number(e.target.value);
                           setForestYearRange(Math.min(forestYearFrom, nextTo - 1), nextTo);
                         }}
-                        className="h-7 px-1.5 rounded border border-[#d8e4e0] bg-white text-[#0f241f] font-medium"
+                        className="h-7 px-1.5 rounded border border-slate-200 bg-white text-slate-900 font-medium"
                       >
                         {FOREST_YEARS.slice(1).map((y) => (
                           <option key={y} value={y}>{y}</option>
@@ -385,27 +457,27 @@ export const Terrain3DPanel: React.FC = () => {
                     </label>
                   </div>
 
-                  {/* Bộ lọc riêng: Tất cả / Chỉ mất rừng / Chỉ bổ sung */}
-                  <div className="grid grid-cols-3 bg-white/80 p-0.5 rounded-md border border-[#d8e4e0] text-[10.5px]">
+                  {/* Bộ lọc riêng: Tất cả / Mất / Tăng */}
+                  <div className="grid grid-cols-3 bg-white p-0.5 rounded-md border border-slate-200 text-[11px]">
                     {(
                       [
                         ['all', 'Tất cả'],
-                        ['loss', 'Mất rừng'],
-                        ['gain', 'Bổ sung']
+                        ['loss', 'Mất'],
+                        ['gain', 'Tăng']
                       ] as [ForestChangeFilter, string][]
                     ).map(([filterId, label]) => (
                       <button
                         key={filterId}
                         type="button"
                         onClick={() => setForestChangeFilter(filterId)}
-                        className={`py-1 px-1 rounded font-medium transition-colors ${
+                        className={`py-0.5 px-1 rounded font-medium transition-colors whitespace-nowrap ${
                           forestChangeFilter === filterId
                             ? filterId === 'loss'
                               ? 'bg-red-600 text-white'
                               : filterId === 'gain'
                                 ? 'bg-cyan-600 text-white'
-                                : 'bg-[#0f766e] text-white'
-                            : 'text-[#475e58] hover:text-[#0f241f]'
+                                : 'bg-emerald-700 text-white'
+                            : 'text-slate-700 hover:text-slate-900'
                         }`}
                       >
                         {label}
@@ -418,7 +490,7 @@ export const Terrain3DPanel: React.FC = () => {
               {forestCompareMode !== 'pair' ? (
                 <>
                   <div className="flex items-center justify-between pt-0.5">
-                    <span className="font-semibold text-[#0f766e]">
+                    <span className="font-semibold text-emerald-700">
                       {forestCompareMode === 'single'
                         ? `Năm: ${activeForestYear}`
                         : isBaselineFrame
@@ -434,7 +506,7 @@ export const Terrain3DPanel: React.FC = () => {
                         }
                         setPlayingForest((p) => !p);
                       }}
-                      className="px-2 py-1 rounded bg-white border border-[#d8e4e0] text-[#0f766e] font-medium flex items-center gap-1 hover:bg-[#f4f8f7] disabled:opacity-45"
+                      className="px-2 py-0.5 rounded bg-white border border-slate-200 text-emerald-700 font-medium flex items-center gap-1 hover:bg-slate-50 disabled:opacity-45"
                     >
                       {playingForest ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
                       {playingForest ? 'Dừng' : `Chạy ${sliderMin}–${sliderMax}`}
@@ -452,9 +524,9 @@ export const Terrain3DPanel: React.FC = () => {
                       setPlayingForest(false);
                       setActiveForestYear(Number(e.target.value));
                     }}
-                    className="w-full accent-[#0f766e]"
+                    className="w-full accent-emerald-700"
                   />
-                  <div className="flex justify-between text-[10px] text-[#475e58]">
+                  <div className="flex justify-between text-[11px] text-slate-700">
                     {FOREST_YEARS.filter((y) => y >= sliderMin && y <= sliderMax).map((y) => (
                       <button
                         key={y}
@@ -463,7 +535,7 @@ export const Terrain3DPanel: React.FC = () => {
                           setPlayingForest(false);
                           setActiveForestYear(y);
                         }}
-                        className={y === activeForestYear ? 'font-bold text-[#0f766e]' : 'hover:text-[#0f241f]'}
+                        className={y === activeForestYear ? 'font-semibold text-emerald-700' : 'hover:text-slate-900'}
                       >
                         {String(y).slice(2)}
                       </button>
@@ -471,20 +543,20 @@ export const Terrain3DPanel: React.FC = () => {
                   </div>
                 </>
               ) : (
-                <div className="flex items-center justify-between text-[11px] font-semibold text-[#0f766e] pt-0.5">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-700 pt-0.5">
                   <span>Đang đối chiếu:</span>
                   <span>{comparePair.from} → {comparePair.to}</span>
                 </div>
               )}
 
               {forestCompareMode === 'cumulative' && isBaselineFrame && (
-                <p className="pt-1 border-t border-[#d8e4e0] text-[10.5px] text-[#475e58]">
-                  Đang hiện lớp phủ chuẩn năm <strong className="text-[#0f766e]">{comparePair.from}</strong>. Kéo thanh năm hoặc bấm <strong>Chạy</strong> để xem biến đổi tích lũy.
+                <p className="pt-1 border-t border-slate-200 text-[11px] leading-snug text-slate-700">
+                  Mốc chuẩn <strong className="text-emerald-700">{comparePair.from}</strong>. Kéo thanh năm hoặc bấm <strong>Chạy</strong>.
                 </p>
               )}
 
               {activeSummary && (
-                <div className="pt-1 border-t border-[#d8e4e0] space-y-1 text-[11px]">
+                <div className="pt-1 border-t border-slate-200 space-y-1 text-[11px]">
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
@@ -495,13 +567,13 @@ export const Terrain3DPanel: React.FC = () => {
                           : 'bg-red-50 border-red-200'
                       }`}
                     >
-                      <p className="text-[10px] text-red-700 font-medium">
-                        {forestCompareMode === 'cumulative' ? 'Mất tích lũy' : 'Mất rừng'}
+                      <p className="text-[11px] text-red-700 font-medium leading-tight">
+                        {forestCompareMode === 'cumulative' ? 'Mất ròng tích lũy' : 'Mất ròng đầu–cuối'}
                       </p>
-                      <p className="font-bold text-red-700">
+                      <p className="font-semibold text-red-700 tabular-nums">
                         {activeSummary.total_loss_ha.toLocaleString('vi-VN')} ha
                       </p>
-                      <p className="text-[10px] text-red-600/80">
+                      <p className="text-[11px] text-red-700/80 leading-tight tabular-nums">
                         {activeSummary.zones_loss_count.toLocaleString('vi-VN')} khoảnh ≥0,5 ha
                       </p>
                     </button>
@@ -514,20 +586,17 @@ export const Terrain3DPanel: React.FC = () => {
                           : 'bg-cyan-50 border-cyan-200'
                       }`}
                     >
-                      <p className="text-[10px] text-cyan-700 font-medium">
-                        {forestCompareMode === 'cumulative' ? 'Bổ sung tích lũy' : 'Bổ sung'}
+                      <p className="text-[11px] text-cyan-800 font-medium leading-tight">
+                        {forestCompareMode === 'cumulative' ? 'Bổ sung tích lũy' : 'Bổ sung ròng'}
                       </p>
-                      <p className="font-bold text-cyan-700">
+                      <p className="font-semibold text-cyan-800 tabular-nums">
                         {activeSummary.total_gain_ha.toLocaleString('vi-VN')} ha
                       </p>
-                      <p className="text-[10px] text-cyan-600/80">
+                      <p className="text-[11px] text-cyan-800/80 leading-tight tabular-nums">
                         {activeSummary.zones_gain_count.toLocaleString('vi-VN')} khoảnh ≥0,5 ha
                       </p>
                     </button>
                   </div>
-                  <p className="text-[10px] text-[#475e58]">
-                    Nhấn vào bất kỳ vùng mất rừng hoặc bổ sung nào trên bản đồ để đo diện tích.
-                  </p>
                 </div>
               )}
             </div>
@@ -537,7 +606,7 @@ export const Terrain3DPanel: React.FC = () => {
           {activeRasterLayer !== 'none' && (
             <>
               <label className="block space-y-1">
-                <div className="flex justify-between text-[11px] text-[#475e58]">
+                <div className="flex justify-between text-[11px] text-slate-700">
                   <span>Độ mờ lớp phủ</span>
                   <span className="font-semibold">{Math.round(rasterOpacity * 100)}%</span>
                 </div>
@@ -548,16 +617,16 @@ export const Terrain3DPanel: React.FC = () => {
                   step={0.05}
                   value={rasterOpacity}
                   onChange={(e) => setRasterOpacity(Number(e.target.value))}
-                  className="w-full accent-[#0f766e]"
+                  className="w-full accent-emerald-700"
                 />
               </label>
 
               {activeLegend && (
-                <div className="rounded-lg bg-[#f4f8f7] border border-[#d8e4e0] p-2 space-y-1.5">
-                  <p className="text-[11px] font-semibold text-[#0f241f]">{activeLegend.title}</p>
+                <div className="rounded-lg bg-slate-50 border border-slate-200 p-2 space-y-1.5">
+                  <p className="text-[11px] font-semibold text-slate-900">{activeLegend.title}</p>
                   <div className="grid grid-cols-2 gap-x-2 gap-y-1">
                     {activeLegend.items.map((item) => (
-                      <div key={item.label} className="flex items-center gap-1.5 text-[11px] text-[#475e58]">
+                      <div key={item.label} className="flex items-center gap-1.5 text-[11px] text-slate-700">
                         <span
                           className="w-3 h-3 rounded-xs border border-black/15 shrink-0"
                           style={{ backgroundColor: item.color }}

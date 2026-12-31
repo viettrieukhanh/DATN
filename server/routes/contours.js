@@ -1,7 +1,7 @@
 const express = require('express');
 const { tableExists } = require('../utils/dbHelpers');
 
-const MAX_CACHE_ENTRIES = 400;
+const MAX_CACHE_ENTRIES = 1000;
 const contoursTileCache = new Map();
 
 function invalidateContoursCache() {

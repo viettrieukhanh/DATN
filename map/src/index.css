@@ -2,6 +2,18 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --color-bg: #f4f6f8;
+  --color-surface: #ffffff;
+  --color-surface-subtle: #f1f5f9;
+  --color-border: #e2e8f0;
+  --color-text: #1e293b;
+  --color-text-secondary: #334155;
+  --color-text-muted: #475569;
+  --color-primary: #047857;
+  --color-primary-hover: #065f46;
+}
+
 @layer base {
   html,
   body,
@@ -9,18 +21,18 @@
   input,
   select,
   textarea {
-    font-family: 'Roboto', sans-serif;
+    font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, 'Roboto', Arial, sans-serif;
   }
 
   body {
-    @apply bg-background text-textPrimary font-sans antialiased overflow-hidden;
+    @apply bg-background text-textPrimary font-sans overflow-hidden;
   }
 }
 
 /* Custom Scrollbar */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 
 ::-webkit-scrollbar-track {
@@ -28,23 +40,181 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  @apply bg-[#c5d6d0] rounded-full;
+  @apply bg-slate-300/80 rounded-full;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  @apply bg-[#94ada5];
+  @apply bg-slate-400;
 }
 
-/* Custom MapLibre Popup matching WebGIS design tokens */
+/* Custom MapLibre Popup matching Slate + Emerald design tokens */
+.webgis-popup {
+  z-index: 30;
+}
+
 .webgis-popup .maplibregl-popup-content {
   padding: 0;
-  border-radius: 14px;
+  border-radius: 10px;
   overflow: hidden;
-  border: 1px solid #d8e4e0;
-  box-shadow: 0 12px 28px rgba(15, 36, 31, 0.18);
-  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 8px 24px -4px rgba(15, 23, 42, 0.10), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
+  background: var(--color-surface);
 }
 
 .webgis-popup.maplibregl-popup-anchor-bottom .maplibregl-popup-tip {
-  border-top-color: #ffffff;
+  border-top-color: var(--color-surface);
+}
+
+/* Đẩy cụm zoom +/- xuống dưới thanh pill nổi góc trên-phải và làm mềm kính */
+.maplibregl-ctrl-top-right {
+  top: 64px;
+  right: 6px;
+}
+
+.maplibregl-ctrl-top-right .maplibregl-ctrl-group {
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  box-shadow: 0 8px 24px -4px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+}
+
+/* Chuyển động GPU (transform + opacity) mượt mà theo đường cong giảm tốc tự nhiên */
+@keyframes ui-slide-down {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ui-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ui-panel-left {
+  from {
+    opacity: 0;
+    transform: translateX(-14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes ui-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.ui-slide-down {
+  animation: ui-slide-down 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ui-slide-up {
+  animation: ui-slide-up 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ui-panel-left {
+  animation: ui-panel-left 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ui-pop-in {
+  animation: ui-pop-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes ui-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ui-drawer-left {
+  from {
+    opacity: 0.6;
+    transform: translateX(-100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes ui-tab-fade {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ui-fade-in {
+  animation: ui-fade-in 180ms ease-out both;
+}
+
+.ui-drawer-left {
+  animation: ui-drawer-left 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ui-tab-fade {
+  animation: ui-tab-fade 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Accordion CSS thuần: mở/đóng mượt cả 2 chiều mà không cần đo chiều cao JS */
+.ui-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease-out;
+}
+
+.ui-collapse[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.ui-collapse > div {
+  overflow: hidden;
+  min-height: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-slide-down,
+  .ui-slide-up,
+  .ui-panel-left,
+  .ui-pop-in,
+  .ui-fade-in,
+  .ui-drawer-left,
+  .ui-tab-fade {
+    animation: none !important;
+  }
+
+  .ui-collapse {
+    transition: none !important;
+  }
 }

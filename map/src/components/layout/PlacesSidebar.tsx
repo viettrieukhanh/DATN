@@ -1,14 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
   MapPin,
-  CheckCircle2,
-  Edit3,
   Building2,
   X,
   Ruler,
   GitMerge,
-  Eye,
-  EyeOff,
+  ChevronRight,
+  Check,
+  Minus,
   Table2,
   ClipboardList
 } from 'lucide-react';
@@ -16,13 +15,54 @@ import { useAppStore } from '../../store/useAppStore';
 import { CommuneSearch } from '../ui/CommuneSearch';
 import { StatCard } from '../ui/StatCard';
 import {
-  LINE_EDIT_KIND_LABEL,
   PLACE_LAYER_META,
-  PROPOSAL_STATUS_META,
-  ROLE_META,
-  type LineEditKind,
   type PlaceGroup
 } from '../../types/domain';
+
+const POINT_PLACE_GROUPS: PlaceGroup[] = ['hanh_chinh', 'dan_cu', 'sv_diem', 'tv_diem', 'kx_diem'];
+const LINE_PLACE_GROUPS: PlaceGroup[] = ['kx_tuyen', 'tv_tuyen'];
+const ALL_PLACE_GROUPS: PlaceGroup[] = [...POINT_PLACE_GROUPS, ...LINE_PLACE_GROUPS];
+
+type TriState = 'checked' | 'indeterminate' | 'unchecked';
+
+function getGroupTriState(activeCount: number, totalCount: number): TriState {
+  if (totalCount <= 0 || activeCount <= 0) return 'unchecked';
+  if (activeCount >= totalCount) return 'checked';
+  return 'indeterminate';
+}
+
+const TriCheckbox: React.FC<{
+  state: TriState;
+  onClick: () => void;
+  ariaLabel: string;
+  accent?: 'teal' | 'amber';
+}> = ({ state, onClick, ariaLabel, accent = 'teal' }) => {
+  const active = state !== 'unchecked';
+  const activeCls = accent === 'amber'
+    ? 'bg-amber-600 border-amber-600 text-white'
+    : 'bg-emerald-700 border-emerald-700 text-white';
+
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={state === 'indeterminate' ? 'mixed' : state === 'checked'}
+      aria-label={ariaLabel}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      className={`w-4 h-4 rounded-[4px] border flex items-center justify-center shrink-0 transition-colors ${
+        active
+          ? activeCls
+          : 'bg-white border-slate-400 hover:border-emerald-700'
+      }`}
+    >
+      {state === 'checked' && <Check className="w-3 h-3 stroke-[3]" />}
+      {state === 'indeterminate' && <Minus className="w-3 h-3 stroke-[3]" />}
+    </button>
+  );
+};
 
 /**
  * Sidebar phân hệ Tra cứu, Xác nhận & Đề xuất hiệu chỉnh địa danh 1:25.000.
@@ -42,16 +82,16 @@ export const PlacesSidebar: React.FC = () => {
   const userRole = useAppStore((state) => state.userRole);
   const showMyProposals = useAppStore((state) => state.showMyProposals);
   const setShowMyProposals = useAppStore((state) => state.setShowMyProposals);
+  const isProposalListOpen = useAppStore((state) => state.isProposalListOpen);
+  const setProposalListOpen = useAppStore((state) => state.setProposalListOpen);
   const proposals = useAppStore((state) => state.proposals);
-  const proposalHistory = useAppStore((state) => state.proposalHistory);
   const fetchProposals = useAppStore((state) => state.fetchProposals);
-  const selectedProposal = useAppStore((state) => state.selectedProposal);
-  const setSelectedProposal = useAppStore((state) => state.setSelectedProposal);
-  const setModuleMode = useAppStore((state) => state.setModuleMode);
-  const setCoordJumpTarget = useAppStore((state) => state.setCoordJumpTarget);
-  const dataStatus = useAppStore((state) => state.dataStatus);
-  const isPlaceEditMode = useAppStore((state) => state.isPlaceEditMode);
-  const [proposalSubTab, setProposalSubTab] = useState<'active' | 'history'>('active');
+  const showCommuneBorders = useAppStore((state) => state.showCommuneBorders);
+  const setShowCommuneBorders = useAppStore((state) => state.setShowCommuneBorders);
+  const [openPlacesRoot, setOpenPlacesRoot] = useState(true);
+  const [openPointsGroup, setOpenPointsGroup] = useState(true);
+  const [openLinesGroup, setOpenLinesGroup] = useState(true);
+  const [openAdminGroup, setOpenAdminGroup] = useState(true);
 
   const canSeeProposals = Boolean(
     authToken && (userRole === 'dia_chinh' || userRole === 'bien_tap' || userRole === 'quan_ly' || userRole === 'quan_tri')
@@ -64,52 +104,165 @@ export const PlacesSidebar: React.FC = () => {
   }, [canSeeProposals, fetchProposals]);
 
   const selectedCommune = communes.find((c) => c.ma_xa === selectedCommuneId) || null;
-  const placeKeys = Object.keys(PLACE_LAYER_META) as PlaceGroup[];
-  const allPlacesActive = activePlaceGroups.length === placeKeys.length;
-  const readyTables = placeKeys.filter((k) => dataStatus?.tables?.[k]?.ready);
-  const totalPlaceRows = placeKeys.reduce((sum, k) => sum + (dataStatus?.tables?.[k]?.count || 0), 0);
-  const pointsReady = readyTables.length > 0;
-  const roleInfo = ROLE_META[userRole];
+  const activePointsCount = POINT_PLACE_GROUPS.filter((g) => activePlaceGroups.includes(g)).length;
+  const activeLinesCount = LINE_PLACE_GROUPS.filter((g) => activePlaceGroups.includes(g)).length;
+  const activePlacesCount = activePointsCount + activeLinesCount;
+  const pointsState = getGroupTriState(activePointsCount, POINT_PLACE_GROUPS.length);
+  const linesState = getGroupTriState(activeLinesCount, LINE_PLACE_GROUPS.length);
+  const allPlacesState = getGroupTriState(activePlacesCount, ALL_PLACE_GROUPS.length);
+
+  const adminTotalCount = canSeeProposals ? 2 : 1;
+  const adminActiveCount = (showCommuneBorders ? 1 : 0) + (canSeeProposals && showMyProposals ? 1 : 0);
+  const adminGroupState = getGroupTriState(adminActiveCount, adminTotalCount);
+
+  const toggleSubGroup = (groups: PlaceGroup[], state: TriState) => {
+    if (state === 'checked') {
+      const drop = new Set(groups);
+      setActivePlaceGroups(activePlaceGroups.filter((g) => !drop.has(g)));
+    } else {
+      const next = new Set([...activePlaceGroups, ...groups]);
+      setActivePlaceGroups(ALL_PLACE_GROUPS.filter((g) => next.has(g)));
+    }
+  };
+
+  const toggleAdminGroup = () => {
+    if (adminGroupState === 'checked') {
+      setShowCommuneBorders(false);
+      if (canSeeProposals && showMyProposals) setShowMyProposals(false);
+    } else {
+      setShowCommuneBorders(true);
+      if (canSeeProposals && !showMyProposals) {
+        setShowMyProposals(true);
+        fetchProposals();
+      }
+    }
+  };
+
+  const renderPlaceRow = (group: PlaceGroup) => {
+    const active = activePlaceGroups.includes(group);
+    const tableOpen = placeTableLayer === group;
+    const meta = PLACE_LAYER_META[group];
+    const belowMinZoom = active && mapZoom < meta.minZoom;
+    return (
+      <div
+        key={group}
+        className={`rounded-md transition-colors flex items-stretch overflow-hidden ${
+          active
+            ? 'bg-emerald-50/80'
+            : 'bg-transparent hover:bg-slate-50'
+        }`}
+      >
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => togglePlaceGroup(group)}
+          onKeyDown={(ev) => {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+              ev.preventDefault();
+              togglePlaceGroup(group);
+            }
+          }}
+          className="flex-1 min-w-0 px-2 py-1.5 flex items-center justify-between gap-2 cursor-pointer"
+        >
+          <span className="flex items-start gap-2 min-w-0">
+            <span className="mt-0.5">
+              <TriCheckbox
+                state={active ? 'checked' : 'unchecked'}
+                onClick={() => togglePlaceGroup(group)}
+                ariaLabel={`Bật/tắt lớp ${meta.label}`}
+              />
+            </span>
+            <span className="min-w-0 flex flex-col">
+              <span className="flex items-center gap-1.5 min-w-0">
+                <span
+                  className={
+                    meta.geomKind === 'line'
+                      ? 'w-3.5 h-[4px] rounded-full shrink-0'
+                      : 'w-2.5 h-2.5 rounded-full shrink-0 border border-slate-900/35'
+                  }
+                  style={{
+                    backgroundColor: meta.color,
+                    opacity: active ? (belowMinZoom ? 0.45 : 1) : 0.4,
+                    ...(meta.geomKind === 'line'
+                      ? { boxShadow: `0 0 0 1px ${meta.casingColor || 'rgba(15,23,42,0.35)'}` }
+                      : {})
+                  }}
+                />
+                <span
+                  className={`text-xs truncate ${
+                    belowMinZoom
+                      ? 'font-medium text-slate-600'
+                      : active
+                        ? 'font-semibold text-slate-900'
+                        : 'font-medium text-slate-700'
+                  }`}
+                >
+                  {meta.label}
+                </span>
+              </span>
+            </span>
+          </span>
+          {belowMinZoom && (
+            <span className="text-[11px] leading-tight shrink-0 text-amber-700 font-medium tabular-nums">
+              {`Z ≥ ${meta.minZoom.toFixed(1).replace('.', ',')}`}
+            </span>
+          )}
+        </div>
+
+        {canSeeProposals && (
+          <button
+            type="button"
+            aria-pressed={tableOpen}
+            onClick={() => setPlaceTableLayer(tableOpen ? null : group)}
+            title={`Mở bảng thuộc tính ${meta.label}`}
+            className={`px-1.5 border-l transition-colors flex items-center justify-center shrink-0 ${
+              tableOpen
+                ? 'bg-emerald-700 text-white border-emerald-700'
+                : active
+                  ? 'border-emerald-700/20 text-emerald-700 hover:bg-emerald-700/10'
+                  : 'border-slate-200/70 text-slate-700 hover:bg-slate-100 hover:text-emerald-700'
+            }`}
+          >
+            <Table2 className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+    );
+  };
 
   return (
-    <aside className="w-full h-full bg-white border-b md:border-b-0 md:border-r border-[#d8e4e0] flex flex-col overflow-y-auto p-4 gap-4">
-      <div>
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#0f766e]">
-          Tra cứu địa danh 1:25.000
-        </p>
-      </div>
-
+    <aside className="w-full max-h-full bg-transparent flex flex-col overflow-y-auto p-3.5 gap-3.5 [&>*]:shrink-0">
       <CommuneSearch />
 
-      <div className="grid grid-cols-2 gap-3 bg-[#f4f8f7] rounded-xl px-3 border border-[#d8e4e0]">
+      <div className="grid grid-cols-2 gap-3 bg-slate-50 rounded-xl px-3 border border-slate-200">
         <StatCard
-          title="Đơn vị hành chính"
+          title="Hành chính"
           value={province ? `${province.so_xa} xã/phường` : `${communes.length} xã`}
-          icon={<Building2 className="w-4 h-4 text-[#0f766e]" />}
+          icon={<Building2 className="w-4 h-4 text-emerald-700" />}
         />
         <StatCard
-          title="Diện tích tỉnh"
+          title="Diện tích"
           value={province ? `${Number(province.dien_tich_km2).toLocaleString('vi-VN')} km²` : '—'}
-          icon={<MapPin className="w-4 h-4 text-[#0284c7]" />}
+          icon={<MapPin className="w-4 h-4 text-sky-700" />}
         />
       </div>
 
       {selectedCommune && (
-        <div className="rounded-xl border border-[#0f766e]/25 bg-white shadow-xs overflow-hidden">
-          <div className="px-3 py-2 bg-[#edf4f2] border-b border-[#d8e4e0] flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#0f766e]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#0f766e]" />
+        <div className="rounded-xl border border-emerald-700/25 bg-white shadow-xs overflow-hidden">
+          <div className="px-3 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-700" />
               Đang chọn trên bản đồ
             </span>
             <div className="flex items-center gap-1.5">
-              <span className="px-1.5 py-0.5 rounded bg-white border border-[#d8e4e0] text-[10.5px] font-mono font-semibold text-[#0f241f]">
+              <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[11px] font-mono font-semibold text-slate-900">
                 {selectedCommune.ma_xa}
               </span>
               <button
                 type="button"
                 onClick={() => setSelectedCommuneId(null)}
                 title="Bỏ chọn xã"
-                className="p-0.5 rounded-md hover:bg-[#d8e4e0] text-[#475e58] hover:text-[#0f241f] transition-colors"
+                className="p-0.5 rounded-md hover:bg-slate-200 text-slate-700 hover:text-slate-900 transition-colors"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -117,31 +270,31 @@ export const PlacesSidebar: React.FC = () => {
           </div>
 
           <div className="p-3 space-y-2">
-            <p className="text-[15px] font-bold text-[#0f241f] leading-snug">{selectedCommune.ten_xa}</p>
+            <p className="text-[15px] font-semibold text-slate-900 leading-snug">{selectedCommune.ten_xa}</p>
 
             <div className="space-y-1.5 text-xs">
-              <div className="flex items-center gap-2 text-[#475e58]">
-                <Ruler className="w-3.5 h-3.5 text-[#0f766e] shrink-0" />
+              <div className="flex items-center gap-2 text-slate-700">
+                <Ruler className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                 <span>
                   Diện tích:{' '}
-                  <strong className="text-[#0f241f] tabular-nums">
+                  <strong className="text-slate-900 tabular-nums">
                     {Number(selectedCommune.dien_tich_km2).toLocaleString('vi-VN')} km²
                   </strong>
                 </span>
               </div>
               {selectedCommune.tru_so && (
-                <div className="flex items-start gap-2 text-[#475e58]">
-                  <Building2 className="w-3.5 h-3.5 text-[#0284c7] shrink-0 mt-0.5" />
+                <div className="flex items-start gap-2 text-slate-700">
+                  <Building2 className="w-3.5 h-3.5 text-sky-700 shrink-0 mt-0.5" />
                   <span className="leading-snug">
-                    <span className="text-[#0f241f] font-medium">Trụ sở:</span> {selectedCommune.tru_so}
+                    <span className="text-slate-900 font-medium">Trụ sở:</span> {selectedCommune.tru_so}
                   </span>
                 </div>
               )}
               {selectedCommune.sap_nhap_tu && (
-                <div className="flex items-start gap-2 text-[#475e58] pt-1.5 border-t border-[#edf4f2]">
-                  <GitMerge className="w-3.5 h-3.5 text-[#475e58] shrink-0 mt-0.5" />
+                <div className="flex items-start gap-2 text-slate-700 pt-1.5 border-t border-slate-100">
+                  <GitMerge className="w-3.5 h-3.5 text-slate-700 shrink-0 mt-0.5" />
                   <span className="text-[11px] leading-snug">
-                    <span className="font-medium text-[#0f241f]">Sáp nhập từ:</span> {selectedCommune.sap_nhap_tu}
+                    <span className="font-medium text-slate-900">Sáp nhập từ:</span> {selectedCommune.sap_nhap_tu}
                   </span>
                 </div>
               )}
@@ -150,298 +303,270 @@ export const PlacesSidebar: React.FC = () => {
         </div>
       )}
 
-      <div>
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-[#475e58]">
-            7 lớp địa danh
-          </h3>
-          <button
-            type="button"
-            onClick={() => setActivePlaceGroups(allPlacesActive ? [] : placeKeys)}
-            className="text-[11px] font-medium text-[#0f766e] hover:underline"
-          >
-            {allPlacesActive ? 'Tắt tất cả' : 'Bật tất cả'}
-          </button>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          {placeKeys.map((group) => {
-            const active = activePlaceGroups.includes(group);
-            const tableOpen = placeTableLayer === group;
-            const meta = PLACE_LAYER_META[group];
-            const count = dataStatus?.tables?.[group]?.count;
-            const belowMinZoom = active && mapZoom < meta.minZoom;
-            return (
-              <div
-                key={group}
-                className={`rounded-lg border transition-colors flex items-stretch overflow-hidden ${
-                  active
-                    ? 'bg-[#edf4f2] border-[#0f766e]/70 shadow-xs'
-                    : 'bg-white border-[#d8e4e0] hover:bg-[#f4f8f7]'
-                }`}
+      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden divide-y divide-slate-100">
+        {/* Nhóm 1: Địa danh (7 lớp) */}
+        <div className="p-2 space-y-1">
+          <div className="flex items-center justify-between gap-2 px-1 py-1 rounded-md hover:bg-slate-50">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <button
+                type="button"
+                aria-expanded={openPlacesRoot}
+                aria-label="Thu/mở nhóm Địa danh"
+                onClick={() => setOpenPlacesRoot((v) => !v)}
+                className="p-0.5 rounded hover:bg-slate-200/70 text-slate-700 shrink-0"
               >
-                <button
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => togglePlaceGroup(group)}
-                  className="flex-1 min-w-0 px-2.5 py-2 text-left flex items-center justify-between gap-2"
-                >
-                  <span className="flex items-start gap-2 min-w-0">
-                    <span className="mt-0.5 shrink-0 text-[#0f766e]">
-                      {active ? (
-                        <Eye className="w-3.5 h-3.5" />
-                      ) : (
-                        <EyeOff className="w-3.5 h-3.5 text-[#94ada5]" />
-                      )}
-                    </span>
-                    <span className="min-w-0 flex flex-col">
-                      <span className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className={
-                            meta.geomKind === 'line'
-                              ? 'w-3 h-1.5 rounded-full shrink-0 border border-[#0f241f]/30'
-                              : 'w-2.5 h-2.5 rounded-full shrink-0 border border-[#0f241f]/35'
-                          }
-                          style={{ backgroundColor: meta.color, opacity: active ? 1 : 0.4 }}
-                        />
-                        <span
-                          className={`text-xs truncate ${
-                            active ? 'font-semibold text-[#0f241f]' : 'font-medium text-[#475e58]'
-                          }`}
-                        >
-                          {meta.label}
-                        </span>
-                      </span>
-                      {belowMinZoom && (
-                        <span className="text-[10px] leading-tight mt-0.5 truncate text-amber-700 font-medium">
-                          {`Phóng to từ Z ${meta.minZoom.toFixed(1)} để xem`}
-                        </span>
-                      )}
-                    </span>
-                  </span>
-                  <span
-                    className={`text-[11px] font-mono tabular-nums shrink-0 ${
-                      active ? 'text-[#0f766e] font-semibold' : 'text-[#475e58]'
-                    }`}
-                  >
-                    {typeof count === 'number' ? count.toLocaleString('vi-VN') : '—'}
-                  </span>
-                </button>
-
-                {authToken && (
-                  <button
-                    type="button"
-                    aria-pressed={tableOpen}
-                    onClick={() => setPlaceTableLayer(tableOpen ? null : group)}
-                    title={`Xem danh sách ${meta.label}`}
-                    className={`px-2 border-l transition-colors flex items-center justify-center shrink-0 ${
-                      tableOpen
-                        ? 'bg-[#0f766e] text-white border-[#0f766e]'
-                        : active
-                          ? 'border-[#0f766e]/25 text-[#0f766e] hover:bg-[#0f766e]/10'
-                          : 'border-[#d8e4e0] text-[#475e58] hover:bg-[#edf4f2] hover:text-[#0f766e]'
-                    }`}
-                  >
-                    <Table2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {canSeeProposals && (
-        <div className="space-y-1.5">
-          <button
-            type="button"
-            aria-pressed={showMyProposals}
-            onClick={() => {
-              const next = !showMyProposals;
-              setShowMyProposals(next);
-              if (next) fetchProposals();
-            }}
-            className={`w-full px-2.5 py-2 rounded-lg border transition-colors flex items-center justify-between gap-2 text-xs ${
-              showMyProposals
-                ? 'bg-amber-50 border-amber-400 text-amber-950 font-semibold shadow-xs'
-                : 'bg-white border-[#d8e4e0] text-[#475e58] hover:bg-[#f4f8f7] font-medium'
-            }`}
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              {showMyProposals ? (
-                <Eye className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              ) : (
-                <EyeOff className="w-3.5 h-3.5 text-[#94ada5] shrink-0" />
-              )}
-              <ClipboardList className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              <span className="truncate">
-                {userRole === 'dia_chinh' ? 'Đề xuất của tôi' : 'Lớp đề xuất đã gửi'}
-              </span>
+                <ChevronRight
+                  className={`w-3.5 h-3.5 transition-transform duration-200 ease-out ${openPlacesRoot ? 'rotate-90' : ''}`}
+                />
+              </button>
+              <TriCheckbox
+                state={allPlacesState}
+                onClick={() => toggleSubGroup(ALL_PLACE_GROUPS, allPlacesState)}
+                ariaLabel="Bật/tắt tất cả 7 lớp địa danh"
+              />
+              <button
+                type="button"
+                onClick={() => setOpenPlacesRoot((v) => !v)}
+                className="text-xs font-semibold text-slate-900 truncate text-left"
+              >
+                Địa danh (7 lớp)
+              </button>
+            </div>
+            <span className="text-[11.5px] font-sans text-emerald-700 font-semibold tabular-nums shrink-0 pr-0.5">
+              {activePlacesCount}/7
             </span>
-            <span className="font-mono text-[11px] tabular-nums shrink-0 px-1.5 py-0.5 rounded bg-white border border-[#d8e4e0]">
-              {proposals.length}
-            </span>
-          </button>
+          </div>
 
-          {showMyProposals && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50/40 overflow-hidden">
-              <div className="grid grid-cols-2 border-b border-amber-200 bg-amber-100/50 text-[11px] font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setProposalSubTab('active')}
-                  className={`py-1.5 px-2 text-center transition-colors ${
-                    proposalSubTab === 'active' ? 'bg-white text-amber-950' : 'text-[#475e58] hover:text-[#0f241f]'
-                  }`}
-                >
-                  Đang mở ({proposals.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setProposalSubTab('history')}
-                  className={`py-1.5 px-2 text-center border-l border-amber-200 transition-colors ${
-                    proposalSubTab === 'history' ? 'bg-white text-amber-950' : 'text-[#475e58] hover:text-[#0f241f]'
-                  }`}
-                >
-                  Lịch sử ({proposalHistory.length})
-                </button>
+          <div className="ui-collapse" data-open={openPlacesRoot}>
+            <div>
+            <div className="ml-2.5 pl-2.5 border-l border-slate-200 space-y-1 pt-1">
+              {/* Nhóm con: Địa danh Điểm (5) */}
+              <div className="space-y-0.5">
+                <div className="flex items-center justify-between gap-2 px-1 py-1 rounded-md hover:bg-slate-50">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    <button
+                      type="button"
+                      aria-expanded={openPointsGroup}
+                      aria-label="Thu/mở nhóm Địa danh Điểm"
+                      onClick={() => setOpenPointsGroup((v) => !v)}
+                      className="p-0.5 rounded hover:bg-slate-200/70 text-slate-700 shrink-0"
+                    >
+                      <ChevronRight
+                        className={`w-3.5 h-3.5 transition-transform duration-200 ease-out ${openPointsGroup ? 'rotate-90' : ''}`}
+                      />
+                    </button>
+                    <TriCheckbox
+                      state={pointsState}
+                      onClick={() => toggleSubGroup(POINT_PLACE_GROUPS, pointsState)}
+                      ariaLabel="Bật/tắt tất cả 5 lớp địa danh điểm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setOpenPointsGroup((v) => !v)}
+                      className="text-xs font-semibold text-slate-900 truncate text-left"
+                    >
+                      Địa danh Điểm (5)
+                    </button>
+                  </div>
+                  <span className="text-[11.5px] font-sans text-slate-600 font-medium tabular-nums shrink-0 pr-0.5">
+                    {activePointsCount}/5
+                  </span>
+                </div>
+                <div className="ui-collapse" data-open={openPointsGroup}>
+                  <div>
+                  <div className="ml-2.5 pl-2 border-l border-slate-100 space-y-0.5 pt-0.5">
+                    {POINT_PLACE_GROUPS.map(renderPlaceRow)}
+                  </div>
+                  </div>
+                </div>
               </div>
-              <div className="max-h-48 overflow-y-auto divide-y divide-amber-100">
-                {proposalSubTab === 'active' ? (
-                  proposals.length === 0 ? (
-                    <p className="px-2.5 py-2 text-[11px] text-[#475e58]">
-                      Chưa có yêu cầu đề xuất nào đang mở.
-                    </p>
-                  ) : (
-                    proposals.map((p) => {
-                      const st = PROPOSAL_STATUS_META[p.trang_thai];
-                      const editKind = typeof p.du_lieu_moi?.kieu_chinh_sua === 'string'
-                        ? (p.du_lieu_moi.kieu_chinh_sua as LineEditKind)
-                        : null;
-                      const actionText = editKind && editKind in LINE_EDIT_KIND_LABEL
-                        ? LINE_EDIT_KIND_LABEL[editKind]
-                        : p.loai_thao_tac === 'them'
-                          ? 'Thêm mới'
-                          : p.loai_thao_tac === 'xoa'
-                            ? 'Đề xuất xóa'
-                            : 'Chỉnh sửa';
-                      const active = selectedProposal?.id === p.id && selectedProposal?.kind === p.kind;
-                      return (
-                        <button
-                          key={`${p.kind}-${p.id}`}
-                          type="button"
-                          onClick={() => setSelectedProposal(p)}
-                          className={`w-full px-2.5 py-1.5 text-left transition-colors text-[11px] ${
-                            active ? 'bg-amber-100/90' : 'hover:bg-amber-100/50'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="font-semibold text-[#0f241f] truncate">
-                              #{p.id} · {p.ten_hien_thi || '(Không tên)'}
-                            </span>
-                            <span className={`px-1.5 py-0.5 rounded border text-[9.5px] font-medium shrink-0 ${st.bg}`}>
-                              {st.label}
-                            </span>
-                          </div>
-                          <p className="text-[10.5px] text-[#475e58] truncate mt-0.5">
-                            {PLACE_LAYER_META[p.source_table]?.label || p.source_table} · {actionText}
-                            {userRole !== 'dia_chinh' && p.nguoi_gui ? ` · ${p.nguoi_gui}` : ''}
-                          </p>
-                          <p className="text-[10px] text-[#647d76] truncate tabular-nums">
-                            Gửi: {p.ngay_tao ? new Date(p.ngay_tao).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'}
-                            {p.nguoi_xu_ly ? ` · XL: ${p.nguoi_xu_ly} (${p.ngay_cap_nhat ? new Date(p.ngay_cap_nhat).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'})` : ''}
-                          </p>
-                        </button>
-                      );
-                    })
-                  )
-                ) : proposalHistory.length === 0 ? (
-                  <p className="px-2.5 py-2 text-[11px] text-[#475e58]">
-                    Chưa có lịch sử rà soát nào.
-                  </p>
-                ) : (
-                  proposalHistory.map((h) => {
-                    const actionText = h.loai_thao_tac === 'them' ? 'Thêm mới' : h.loai_thao_tac === 'xoa' ? 'Đề xuất xóa' : 'Chỉnh sửa';
-                    const isUpdated = h.ket_qua === 'da_cap_nhat';
-                    const hasCoord = h.lng !== null && h.lng !== undefined && h.lat !== null && h.lat !== undefined
-                      && Number.isFinite(Number(h.lng)) && Number.isFinite(Number(h.lat));
-                    const openCoord = () => {
-                      if (!hasCoord) return;
-                      setModuleMode('places');
-                      if (!activePlaceGroups.includes(h.source_table)) {
-                        setActivePlaceGroups([...activePlaceGroups, h.source_table]);
-                      }
-                      setCoordJumpTarget({
-                        lng: Number(h.lng),
-                        lat: Number(h.lat),
-                        label: h.ten_hien_thi || h.source_table
-                      });
-                    };
-                    return (
-                      <div
-                        key={h.id}
-                        role={hasCoord ? 'button' : undefined}
-                        tabIndex={hasCoord ? 0 : undefined}
-                        onClick={hasCoord ? openCoord : undefined}
-                        onKeyDown={hasCoord ? (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openCoord(); } } : undefined}
-                        className={`px-2.5 py-1.5 text-[11px] bg-white/60 space-y-0.5${hasCoord ? ' hover:bg-[#edf4f2] transition-colors cursor-pointer' : ''}`}
-                      >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span className="font-semibold text-[#0f241f] truncate">
-                            #{h.proposal_id || h.id} · {h.ten_hien_thi || '(Không tên)'}
-                          </span>
-                          <span className={`px-1.5 py-0.5 rounded border text-[9.5px] font-medium shrink-0 ${
-                            isUpdated ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'
-                          }`}>
-                            {isUpdated ? `Đã xử lý${h.batch_id ? ` #${h.batch_id}` : ''}` : 'Bị từ chối'}
-                          </span>
-                        </div>
-                        <p className="text-[10.5px] text-[#475e58] truncate">
-                          {PLACE_LAYER_META[h.source_table]?.label || h.source_table} · {actionText}
-                          {hasCoord && <span className="text-[#0f766e]"> · Xem vị trí</span>}
-                        </p>
-                        {h.ly_do_tu_choi && (
-                          <p className="text-[10.5px] text-red-700 leading-snug">
-                            Lý do: {h.ly_do_tu_choi}
-                          </p>
-                        )}
-                        <p className="text-[10px] text-[#647d76] truncate tabular-nums">
-                          Gửi: {h.ngay_gui ? new Date(h.ngay_gui).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'}
-                          {' · '}
-                          Lưu: {h.ngay_luu_tru ? new Date(h.ngay_luu_tru).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—'}
-                        </p>
-                      </div>
-                    );
-                  })
-                )}
+
+              {/* Nhóm con: Địa danh Tuyến (2) */}
+              <div className="space-y-0.5">
+                <div className="flex items-center justify-between gap-2 px-1 py-1 rounded-md hover:bg-slate-50">
+                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                    <button
+                      type="button"
+                      aria-expanded={openLinesGroup}
+                      aria-label="Thu/mở nhóm Địa danh Tuyến"
+                      onClick={() => setOpenLinesGroup((v) => !v)}
+                      className="p-0.5 rounded hover:bg-slate-200/70 text-slate-700 shrink-0"
+                    >
+                      <ChevronRight
+                        className={`w-3.5 h-3.5 transition-transform duration-200 ease-out ${openLinesGroup ? 'rotate-90' : ''}`}
+                      />
+                    </button>
+                    <TriCheckbox
+                      state={linesState}
+                      onClick={() => toggleSubGroup(LINE_PLACE_GROUPS, linesState)}
+                      ariaLabel="Bật/tắt cả 2 lớp địa danh tuyến"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setOpenLinesGroup((v) => !v)}
+                      className="text-xs font-semibold text-slate-900 truncate text-left"
+                    >
+                      Địa danh Tuyến (2)
+                    </button>
+                  </div>
+                  <span className="text-[11.5px] font-sans text-slate-600 font-medium tabular-nums shrink-0 pr-0.5">
+                    {activeLinesCount}/2
+                  </span>
+                </div>
+                <div className="ui-collapse" data-open={openLinesGroup}>
+                  <div>
+                  <div className="ml-2.5 pl-2 border-l border-slate-100 space-y-0.5 pt-0.5">
+                    {LINE_PLACE_GROUPS.map(renderPlaceRow)}
+                  </div>
+                  </div>
+                </div>
               </div>
             </div>
-          )}
+            </div>
+          </div>
         </div>
-      )}
 
-      <div className="rounded-xl border border-dashed border-[#d8e4e0] bg-[#f4f8f7] p-3 space-y-1.5 text-xs text-[#475e58]">
-        <div className="flex items-center gap-2 font-semibold text-[#0f241f]">
-          {roleInfo.canEdit ? (
-            <Edit3 className="w-4 h-4 text-[#0f766e]" />
-          ) : (
-            <CheckCircle2 className="w-4 h-4 text-[#0284c7]" />
-          )}
-          <span>
-            {pointsReady
-              ? `${readyTables.length}/7 bảng sẵn sàng (${totalPlaceRows.toLocaleString('vi-VN')} đối tượng)`
-              : 'Đang chờ nạp dữ liệu địa danh 1:25.000'}
-          </span>
+        {/* Nhóm 2: Ranh giới & Quản lý */}
+        <div className="p-2 space-y-1">
+          <div className="flex items-center justify-between gap-2 px-1 py-1 rounded-md hover:bg-slate-50">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <button
+                type="button"
+                aria-expanded={openAdminGroup}
+                aria-label="Thu/mở nhóm Ranh giới và Quản lý"
+                onClick={() => setOpenAdminGroup((v) => !v)}
+                className="p-0.5 rounded hover:bg-slate-200/70 text-slate-700 shrink-0"
+              >
+                <ChevronRight
+                  className={`w-3.5 h-3.5 transition-transform duration-200 ease-out ${openAdminGroup ? 'rotate-90' : ''}`}
+                />
+              </button>
+              <TriCheckbox
+                state={adminGroupState}
+                onClick={toggleAdminGroup}
+                ariaLabel="Bật/tắt nhóm Ranh giới và Quản lý"
+              />
+              <button
+                type="button"
+                onClick={() => setOpenAdminGroup((v) => !v)}
+                className="text-xs font-semibold text-slate-900 truncate text-left"
+              >
+                Ranh giới &amp; Quản lý
+              </button>
+            </div>
+            <span className="text-[11.5px] font-sans text-slate-600 font-medium tabular-nums shrink-0 pr-0.5">
+              {adminActiveCount}/{adminTotalCount}
+            </span>
+          </div>
+
+          <div className="ui-collapse" data-open={openAdminGroup}>
+            <div>
+            <div className="ml-2.5 pl-2.5 border-l border-slate-200 space-y-1 pt-1">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => setShowCommuneBorders(!showCommuneBorders)}
+                onKeyDown={(ev) => {
+                  if (ev.key === 'Enter' || ev.key === ' ') {
+                    ev.preventDefault();
+                    setShowCommuneBorders(!showCommuneBorders);
+                  }
+                }}
+                className={`px-2 py-1.5 rounded-md border flex items-center gap-2 cursor-pointer transition-colors ${
+                  showCommuneBorders
+                    ? 'bg-slate-100/75 border-emerald-700/40'
+                    : 'bg-white border-transparent hover:bg-slate-50 hover:border-slate-200'
+                }`}
+              >
+                <TriCheckbox
+                  state={showCommuneBorders ? 'checked' : 'unchecked'}
+                  onClick={() => setShowCommuneBorders(!showCommuneBorders)}
+                  ariaLabel="Bật/tắt Ranh giới hành chính"
+                />
+                <span
+                  aria-hidden="true"
+                  className="w-3 h-2.5 rounded-[2px] border-[1.5px] border-emerald-700 bg-emerald-700/10 shrink-0"
+                  style={{ opacity: showCommuneBorders ? 1 : 0.4 }}
+                />
+                <span className={`text-xs truncate ${showCommuneBorders ? 'font-semibold text-slate-900' : 'font-medium text-slate-700'}`}>
+                  Ranh giới hành chính
+                </span>
+              </div>
+
+              {canSeeProposals && (
+                <>
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      const next = !showMyProposals;
+                      setShowMyProposals(next);
+                      if (next) fetchProposals();
+                    }}
+                    onKeyDown={(ev) => {
+                      if (ev.key === 'Enter' || ev.key === ' ') {
+                        ev.preventDefault();
+                        const next = !showMyProposals;
+                        setShowMyProposals(next);
+                        if (next) fetchProposals();
+                      }
+                    }}
+                    className={`px-2 py-1.5 rounded-md border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                      showMyProposals
+                        ? 'bg-amber-50 border-amber-400 text-amber-950'
+                        : 'bg-white border-transparent text-slate-700 hover:bg-slate-50 hover:border-slate-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <TriCheckbox
+                        state={showMyProposals ? 'checked' : 'unchecked'}
+                        accent="amber"
+                        onClick={() => {
+                          const next = !showMyProposals;
+                          setShowMyProposals(next);
+                          if (next) fetchProposals();
+                        }}
+                        ariaLabel="Bật/tắt lớp Đề xuất của tôi"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="w-2.5 h-2.5 rotate-45 bg-amber-500 border border-amber-800/40 shrink-0"
+                        style={{ opacity: showMyProposals ? 1 : 0.45 }}
+                      />
+                      <span className={`text-xs truncate ${showMyProposals ? 'font-semibold text-amber-950' : 'font-medium text-slate-700'}`}>
+                        {userRole === 'dia_chinh' ? 'Đề xuất của tôi' : 'Lớp đề xuất đã gửi'}
+                      </span>
+                    </span>
+                    <span className="flex items-center gap-1 shrink-0">
+                      <span className="font-sans font-medium text-[11.5px] tabular-nums px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-900">
+                        {proposals.length}
+                      </span>
+                      {showMyProposals && (
+                        <button
+                          type="button"
+                          aria-pressed={isProposalListOpen}
+                          title={isProposalListOpen ? 'Ẩn danh sách đề xuất' : 'Mở danh sách đề xuất'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setProposalListOpen(!isProposalListOpen);
+                          }}
+                          className={`p-1 rounded border transition-colors ${
+                            isProposalListOpen
+                              ? 'bg-amber-600 text-white border-amber-700'
+                              : 'bg-white text-amber-800 border-amber-300 hover:bg-amber-100'
+                          }`}
+                        >
+                          <ClipboardList className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+            </div>
+          </div>
         </div>
-        <p>
-          {pointsReady
-            ? roleInfo.canEdit
-              ? isPlaceEditMode
-                ? 'Đang mở thanh công cụ Chỉnh sửa phía trên bản đồ.'
-                : 'Bật nút "Chỉnh sửa địa danh" trên góc trái bản đồ để mở thanh công cụ thêm/sửa/cắt/nối.'
-              : 'Bật/tắt từng lớp ở trên để xem trên cả bản đồ 2D và 3D. Nhãn tên địa danh tự hiện khi phóng to.'
-            : roleInfo.canEdit
-              ? 'Cán bộ địa chính có thể đối chiếu, xác nhận đúng hoặc đề xuất chỉnh sửa sau khi nạp dữ liệu.'
-              : 'Chế độ chỉ xem cho người dùng công khai / kiểm lâm.'}
-        </p>
       </div>
     </aside>
   );

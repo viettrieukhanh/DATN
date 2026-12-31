@@ -1,7 +1,6 @@
 const crypto = require('crypto');
 const express = require('express');
 const { USER_ROLES, getSessionErrorMessage, requireAuthRole } = require('../middlewares/auth');
-const { getClientIp } = require('../middlewares/security');
 const {
   MAX_PASSWORD_LENGTH,
   STANDARD_SESSION_IDLE_TTL_MS,
@@ -37,11 +36,6 @@ function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter, sessionHu
         return res.status(503).json(buildPendingDataResponse('nguoi_dung', 'Chưa khởi tạo bảng người dùng.'));
       }
 
-      const clientIp = getClientIp(req);
-      if (!verifyKeyLimiter.check(clientIp)) {
-        return res.status(429).json({ error: 'Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau ít phút.' });
-      }
-
       const username = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : '';
       const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
       if (!username || !password) {
@@ -49,6 +43,11 @@ function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter, sessionHu
       }
       if (password.length > MAX_PASSWORD_LENGTH) {
         return res.status(400).json({ error: `Mật khẩu không được vượt quá ${MAX_PASSWORD_LENGTH} ký tự.` });
+      }
+
+      const loginKey = `login:${username.slice(0, 80)}`;
+      if (!verifyKeyLimiter.check(loginKey)) {
+        return res.status(429).json({ error: 'Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau 5 phút.' });
       }
 
       const { rows } = await pool.query(
@@ -59,7 +58,7 @@ function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter, sessionHu
       );
       const user = rows[0];
       if (!user || !(await verifyPassword(password, user.password_hash))) {
-        verifyKeyLimiter.record(clientIp);
+        verifyKeyLimiter.record(loginKey);
         return res.status(401).json({ error: 'Tên đăng nhập hoặc mật khẩu không chính xác.' });
       }
       if (user.trang_thai !== 'hoat_dong') {
@@ -113,7 +112,7 @@ function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter, sessionHu
         });
       }
 
-      verifyKeyLimiter.reset(clientIp);
+      verifyKeyLimiter.reset(loginKey);
       if (force) {
         notifySessionEnded(
           user.id,
@@ -183,6 +182,65 @@ function createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter, sessionHu
         );
         notifySessionEnded(req.authUser.id, null, 'SESSION_REVOKED', getSessionErrorMessage('SESSION_REVOKED'));
       }
+      return res.json({ success: true });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  /**
+   * Cho phép tài khoản đang đăng nhập tự đổi mật khẩu của chính mình.
+   * Giữ nguyên phiên hiện tại để người dùng không bị đăng xuất đột ngột sau khi đổi.
+   */
+  router.post('/api/auth/change-password', adminWriteLimiter, async (req, res, next) => {
+    try {
+      if (!req.authUser?.id) {
+        const code = req.authSessionError || 'UNAUTHENTICATED';
+        return res.status(401).json({ code, error: getSessionErrorMessage(code) });
+      }
+      if (!(await tableExists(pool, 'nguoi_dung'))) {
+        return res.status(503).json(buildPendingDataResponse('nguoi_dung', 'Chưa khởi tạo bảng người dùng.'));
+      }
+
+      const changePwdKey = `cpw:${req.authUser.id}`;
+      if (!verifyKeyLimiter.check(changePwdKey)) {
+        return res.status(429).json({ error: 'Thử mật khẩu sai quá nhiều lần. Vui lòng thử lại sau 5 phút.' });
+      }
+
+      const currentPassword = typeof req.body?.current_password === 'string' ? req.body.current_password.trim() : '';
+      const newPassword = typeof req.body?.new_password === 'string' ? req.body.new_password.trim() : '';
+      if (!currentPassword || !newPassword) {
+        return res.status(400).json({ error: 'Vui lòng nhập đầy đủ mật khẩu hiện tại và mật khẩu mới.' });
+      }
+      if (currentPassword.length > MAX_PASSWORD_LENGTH || newPassword.length > MAX_PASSWORD_LENGTH) {
+        return res.status(400).json({ error: `Mật khẩu không được vượt quá ${MAX_PASSWORD_LENGTH} ký tự.` });
+      }
+      if (newPassword.length < 6) {
+        return res.status(400).json({ error: 'Mật khẩu mới phải có ít nhất 6 ký tự.' });
+      }
+      if (newPassword === currentPassword) {
+        return res.status(400).json({ error: 'Mật khẩu mới phải khác mật khẩu hiện tại.' });
+      }
+
+      const { rows } = await pool.query(
+        'SELECT id, password_hash, trang_thai FROM nguoi_dung WHERE id = $1',
+        [req.authUser.id]
+      );
+      const user = rows[0];
+      if (!user || user.trang_thai !== 'hoat_dong') {
+        return res.status(403).json({ error: 'Tài khoản không còn hoạt động.' });
+      }
+      if (!(await verifyPassword(currentPassword, user.password_hash))) {
+        verifyKeyLimiter.record(changePwdKey);
+        return res.status(400).json({ error: 'Mật khẩu hiện tại không chính xác.' });
+      }
+
+      const nextHash = await hashPassword(newPassword);
+      await pool.query(
+        'UPDATE nguoi_dung SET password_hash = $1 WHERE id = $2',
+        [nextHash, user.id]
+      );
+      verifyKeyLimiter.reset(changePwdKey);
       return res.json({ success: true });
     } catch (error) {
       return next(error);

@@ -95,25 +95,25 @@ export const BatchPreviewBar: React.FC<BatchPreviewBarProps> = ({
     <div
       role="region"
       aria-label="Thanh đối chiếu lô GeoJSON"
-      className="pointer-events-auto absolute top-3 sm:top-4 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-2rem)] bg-white/95 backdrop-blur-sm border border-[#d8e4e0] rounded-xl shadow-lg px-2.5 py-1.5 flex flex-col items-center gap-1.5"
+      className="ui-slide-down pointer-events-auto max-w-full bg-white border border-slate-200 rounded-xl shadow-lg px-2.5 py-1.5 flex flex-col items-center gap-1.5"
       onMouseEnter={(e) => e.stopPropagation()}
       onMouseMove={(e) => e.stopPropagation()}
     >
       <div className="flex items-center gap-1.5 flex-nowrap whitespace-nowrap max-w-full overflow-x-auto text-xs">
-        <span className="inline-flex items-center gap-1.5 font-semibold text-[#0f241f] shrink-0">
-          <GitCompareArrows className="w-3.5 h-3.5 text-[#0f766e]" />
+        <span className="inline-flex items-center gap-1.5 font-semibold text-[#1e293b] shrink-0">
+          <GitCompareArrows className="w-3.5 h-3.5 text-[#059669]" />
           <span>Lô #{batch.id}</span>
-          <span className="text-[#0f766e]">· {meta?.label || batch.source_table}</span>
-          <span className="font-mono text-[11px] text-[#475e58]">
+          <span className="text-[#059669]">· {meta?.label || batch.source_table}</span>
+          <span className="font-mono text-[11px] text-[#334155]">
             ({Number(batch.so_dong_cu).toLocaleString('vi-VN')}→{Number(batch.so_dong_moi).toLocaleString('vi-VN')})
           </span>
         </span>
 
-        <span className={`px-1.5 py-0.5 rounded border text-[10.5px] font-semibold shrink-0 ${st.cls}`}>
+        <span className={`px-1.5 py-0.5 rounded border text-[11px] font-medium shrink-0 ${st.cls}`}>
           {st.label}
         </span>
 
-        <span className="h-5 w-px bg-[#d8e4e0] shrink-0" aria-hidden="true" />
+        <span className="h-5 w-px bg-[#e2e8f0] shrink-0" aria-hidden="true" />
 
         <button
           type="button"
@@ -121,11 +121,11 @@ export const BatchPreviewBar: React.FC<BatchPreviewBarProps> = ({
           onClick={onToggleBaseLayer}
           className={`h-7 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors ${
             showBaseLayer
-              ? 'bg-[#edf4f2] text-[#0f241f] border-[#0f766e]/40'
-              : 'bg-white text-[#475e58] border-[#d8e4e0]'
+              ? 'bg-[#f1f5f9] text-[#1e293b] border-[#047857]/40'
+              : 'bg-white text-[#334155] border-[#e6ebf1]'
           }`}
         >
-          {showBaseLayer ? <Eye className="w-3 h-3 text-[#0f766e]" /> : <EyeOff className="w-3 h-3" />}
+          {showBaseLayer ? <Eye className="w-3 h-3 text-[#059669]" /> : <EyeOff className="w-3 h-3" />}
           <span>Lớp gốc</span>
         </button>
 
@@ -136,7 +136,7 @@ export const BatchPreviewBar: React.FC<BatchPreviewBarProps> = ({
           className={`h-7 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 shrink-0 transition-colors ${
             showProposalLayer
               ? 'bg-amber-50 text-amber-900 border-amber-300'
-              : 'bg-white text-[#475e58] border-[#d8e4e0]'
+              : 'bg-white text-[#334155] border-[#e6ebf1]'
           }`}
         >
           <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
@@ -144,12 +144,12 @@ export const BatchPreviewBar: React.FC<BatchPreviewBarProps> = ({
         </button>
 
         {proposalCount > 0 && (
-          <div className="inline-flex items-center border border-[#d8e4e0] rounded-lg overflow-hidden shrink-0">
+          <div className="inline-flex items-center border border-[#e6ebf1] rounded-lg overflow-hidden shrink-0">
             <button
               type="button"
               title="Đề xuất địa chính trước"
               onClick={() => onStepProposal(-1)}
-              className="h-7 w-6 bg-white hover:bg-[#edf4f2] text-[#0f241f] inline-flex items-center justify-center border-r border-[#d8e4e0]"
+              className="h-7 w-6 bg-white hover:bg-[#f1f5f9] text-[#1e293b] inline-flex items-center justify-center border-r border-[#e6ebf1]"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
             </button>
@@ -157,7 +157,7 @@ export const BatchPreviewBar: React.FC<BatchPreviewBarProps> = ({
               type="button"
               title="Đề xuất địa chính tiếp theo"
               onClick={() => onStepProposal(1)}
-              className="h-7 w-6 bg-white hover:bg-[#edf4f2] text-[#0f241f] inline-flex items-center justify-center"
+              className="h-7 w-6 bg-white hover:bg-[#f1f5f9] text-[#1e293b] inline-flex items-center justify-center"
             >
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
@@ -171,7 +171,7 @@ export const BatchPreviewBar: React.FC<BatchPreviewBarProps> = ({
           className={`h-7 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1.5 shrink-0 transition-colors ${
             showBatchLayer
               ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
-              : 'bg-white text-[#475e58] border-[#d8e4e0]'
+              : 'bg-white text-[#334155] border-[#e6ebf1]'
           }`}
         >
           <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
@@ -180,7 +180,7 @@ export const BatchPreviewBar: React.FC<BatchPreviewBarProps> = ({
 
         {canDecide && (
           <>
-            <span className="h-5 w-px bg-[#d8e4e0] shrink-0" aria-hidden="true" />
+            <span className="h-5 w-px bg-[#e2e8f0] shrink-0" aria-hidden="true" />
             {confirmApprove ? (
               <div className="inline-flex items-center gap-1 shrink-0">
                 <button
@@ -195,7 +195,7 @@ export const BatchPreviewBar: React.FC<BatchPreviewBarProps> = ({
                       setConfirmApprove(false);
                     }
                   }}
-                  className="h-7 px-2.5 rounded-lg bg-[#0f766e] hover:bg-[#0d655e] text-white text-[11px] font-semibold disabled:opacity-50"
+                  className="h-7 px-2.5 rounded-lg bg-[#047857] hover:bg-[#065f46] text-white text-[11px] font-semibold disabled:opacity-50"
                 >
                   {busy ? 'Đang cập nhật...' : 'Xác nhận duyệt'}
                 </button>
@@ -203,7 +203,7 @@ export const BatchPreviewBar: React.FC<BatchPreviewBarProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={() => setConfirmApprove(false)}
-                  className="h-7 px-2 rounded-lg border border-[#d8e4e0] bg-white text-[11px] text-[#475e58]"
+                  className="h-7 px-2 rounded-lg border border-[#e6ebf1] bg-white text-[11px] text-[#334155]"
                 >
                   Hủy
                 </button>
@@ -216,7 +216,7 @@ export const BatchPreviewBar: React.FC<BatchPreviewBarProps> = ({
                   setRejecting(false);
                   setConfirmApprove(true);
                 }}
-                className="h-7 px-2.5 rounded-lg bg-[#0f766e] hover:bg-[#0d655e] text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
+                className="h-7 px-2.5 rounded-lg bg-[#047857] hover:bg-[#065f46] text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
               >
                 <Check className="w-3.5 h-3.5" />
                 <span>Phê duyệt</span>
@@ -242,32 +242,32 @@ export const BatchPreviewBar: React.FC<BatchPreviewBarProps> = ({
           type="button"
           onClick={onExit}
           title="Thoát chế độ đối chiếu"
-          className="h-7 w-7 shrink-0 rounded-lg border border-[#d8e4e0] bg-white hover:bg-[#edf4f2] text-[#475e58] hover:text-[#0f241f] inline-flex items-center justify-center"
+          className="h-7 w-7 shrink-0 rounded-lg border border-[#e6ebf1] bg-white hover:bg-[#f1f5f9] text-[#334155] hover:text-[#1e293b] inline-flex items-center justify-center"
         >
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      <div className="w-full flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[10.5px] text-[#475e58] tabular-nums">
+      <div className="w-full flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[11px] text-[#334155] tabular-nums">
         <span>
-          Biên tập gửi: <strong className="text-[#0f241f]">{batch.nguoi_gui}</strong> ({fmtBatchTime(batch.ngay_tao)})
+          Biên tập gửi: <strong className="text-[#1e293b]">{batch.nguoi_gui}</strong> ({fmtBatchTime(batch.ngay_tao)})
         </span>
         {(batch.nguoi_duyet || batch.ngay_duyet) && (
           <span>
             · {batch.trang_thai === 'tu_choi' ? 'Quản lý từ chối' : 'Quản lý duyệt'}:{' '}
-            <strong className="text-[#0f241f]">{batch.nguoi_duyet || '—'}</strong> ({fmtBatchTime(batch.ngay_duyet)})
+            <strong className="text-[#1e293b]">{batch.nguoi_duyet || '—'}</strong> ({fmtBatchTime(batch.ngay_duyet)})
           </span>
         )}
       </div>
 
       {rejecting && canDecide && (
-        <div className="w-full flex items-center gap-1.5 bg-red-50 border border-red-200 rounded-lg px-2 py-1 text-[11px]">
+        <div className="ui-slide-down w-full flex items-center gap-1.5 bg-red-50 border border-red-200 rounded-lg px-2 py-1 text-[11px]">
           <input
             type="text"
             value={rejectReason}
             onChange={(e) => setRejectReason(e.target.value)}
             placeholder="Nhập lý do từ chối lô gửi lại bên xử lý..."
-            className="flex-1 h-7 px-2 rounded border border-red-200 bg-white text-[#0f241f] focus:outline-none focus:border-red-400"
+            className="flex-1 h-7 px-2 rounded border border-red-200 bg-white text-[#1e293b] focus:outline-none focus:border-red-400"
           />
           <button
             type="button"
@@ -294,7 +294,7 @@ export const BatchPreviewBar: React.FC<BatchPreviewBarProps> = ({
               setRejecting(false);
               setRejectReason('');
             }}
-            className="h-7 px-2 rounded border border-[#d8e4e0] bg-white text-[#475e58] shrink-0"
+            className="h-7 px-2 rounded border border-[#e6ebf1] bg-white text-[#334155] shrink-0"
           >
             Hủy
           </button>

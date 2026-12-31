@@ -1,4 +1,3 @@
-const crypto = require('crypto');
 const cors = require('cors');
 
 const DEFAULT_ALLOWED_ORIGINS = ['http://localhost:5173', 'http://localhost:3001'];
@@ -56,7 +55,7 @@ function createCorsMiddleware() {
       origin: isAllowedOrigin(origin, req),
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-key', 'X-Requested-With']
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
     });
   });
 }
@@ -66,23 +65,6 @@ function securityHeaders(req, res, next) {
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();
-}
-
-function getConfiguredAdminKey() {
-  return typeof process.env.ADMIN_SECRET_KEY === 'string'
-    ? process.env.ADMIN_SECRET_KEY.trim()
-    : '';
-}
-
-function isValidAdminKey(rawKey) {
-  const expectedKey = getConfiguredAdminKey();
-  if (!expectedKey || typeof rawKey !== 'string') return false;
-
-  const candidate = Buffer.from(rawKey.trim(), 'utf8');
-  const expected = Buffer.from(expectedKey, 'utf8');
-  if (candidate.length === 0 || candidate.length !== expected.length) return false;
-
-  return crypto.timingSafeEqual(candidate, expected);
 }
 
 function isLoopbackAddress(addr) {
@@ -196,8 +178,6 @@ module.exports = {
   isAllowedOrigin,
   createCorsMiddleware,
   securityHeaders,
-  getConfiguredAdminKey,
-  isValidAdminKey,
   isLoopbackAddress,
   getClientIp,
   createRateLimiter

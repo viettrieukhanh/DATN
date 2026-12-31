@@ -99,7 +99,7 @@ function createPlacesRouter({ pool, searchLimiter }) {
   });
 
   // Khóa chi tiết thuộc tính địa danh khi chưa đăng nhập
-  router.get('/api/places/feature/:table/:id', requireAuthRole(['dia_chinh', 'bien_tap', 'quan_ly', 'kiem_lam', 'quan_tri', 'giao_vien']), async (req, res, next) => {
+  router.get('/api/places/feature/:table/:id', requireAuthRole(['dia_chinh', 'bien_tap', 'quan_ly', 'kiem_lam', 'quan_tri']), async (req, res, next) => {
     try {
       const table = normalizeTableName(req.params.table);
       const id = Number(req.params.id);
@@ -295,8 +295,8 @@ function createPlacesRouter({ pool, searchLimiter }) {
     }
   });
 
-  // Danh sách cuộn tải dần cho bảng trượt từng lớp (không trả kèm geometry để nhẹ & chống tải hàng loạt)
-  router.get('/api/places/list/:table', requireAuthRole(['dia_chinh', 'bien_tap', 'quan_ly', 'kiem_lam', 'quan_tri', 'giao_vien']), async (req, res, next) => {
+  // Danh sách cuộn tải dần cho bảng trượt từng lớp (không trả kèm geometry; chỉ cho vai trò địa danh)
+  router.get('/api/places/list/:table', requireAuthRole(['dia_chinh', 'bien_tap', 'quan_ly', 'quan_tri']), async (req, res, next) => {
     try {
       const table = normalizeTableName(req.params.table);
       if (!TABLE_SET.has(table)) {

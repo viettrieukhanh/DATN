@@ -11,7 +11,7 @@ const PADDED_SIZE = TILE_SIZE + 2;
 const PIXEL_COUNT = TILE_SIZE * TILE_SIZE;
 const ORIGIN_SHIFT = 20037508.342789244;
 const MAX_INSPECT_PIXELS = 400000;
-const MAX_PNG_CACHE = 400;
+const MAX_PNG_CACHE = 1000;
 const MISSING_RETRY_MS = 30 * 1000;
 const TILES_ROOT = path.resolve(__dirname, '../../tiles');
 const GRID_BIN_PATH = path.join(TILES_ROOT, 'forest_grid_2017_2025.bin');
@@ -82,6 +82,20 @@ const PLTE_CHUNK = makeChunk('PLTE', Buffer.from([
 ]));
 
 const TRNS_CHUNK = makeChunk('tRNS', Buffer.from([0, 215, 228, 222, 248, 248]));
+
+const ELEV_BAND_LABELS = ['', '< 50 m', '50–150 m', '150–300 m', '300–500 m', '500–800 m', '800–1100 m', '≥ 1100 m'];
+const SLOPE_BAND_LABELS = ['', '< 5°', '5–15°', '15–25°', '25–35°', '≥ 35°'];
+
+// 24 hướng trong bán kính Chebyshev <= 2 pixel (8-láng giềng chéo + bắc cầu qua khe 1 pixel = 15 m)
+const PATCH_NEIGHBOR_OFFSETS = (() => {
+  const arr = [];
+  for (let dy = -2; dy <= 2; dy += 1) {
+    for (let dx = -2; dx <= 2; dx += 1) {
+      if (dx !== 0 || dy !== 0) arr.push([dx, dy]);
+    }
+  }
+  return arr;
+})();
 
 // Palette đai cao DEM (khớp colorize_elevation_bands & Terrain3DPanel)
 const ELEVATION_PLTE_CHUNK = makeChunk('PLTE', Buffer.from([
@@ -312,7 +326,8 @@ async function renderForestRangeTile(fromYear, toYear, z, x, y, show = 'all') {
     for (let pc = 0; pc < PADDED_SIZE; pc += 1) {
       const sx = ix[pc];
       if (sx < 0 || sx >= width) continue;
-      const cls = classifyCell(grid[rowOffset + sx], hasFrom, fromBit, toBit, showLoss, showGain);
+      const cellIdx = rowOffset + sx;
+      const cls = classifyCell(grid[cellIdx], hasFrom, fromBit, toBit, showLoss, showGain);
       if (cls !== 0) {
         padded[pRow + pc] = cls;
         if (pr >= 1 && pr <= TILE_SIZE && pc >= 1 && pc <= TILE_SIZE) {
@@ -567,16 +582,22 @@ function traceComponentRings(pixelSet, meta, pxW, pxH) {
 }
 
 /**
- * Truy vấn thông tin khoảnh biến động (mất/bổ sung) tại tọa độ click bằng flood-fill trực tiếp trên lưới 15 m.
+ * Truy vấn thông tin khoảnh biến động (mất/bổ sung) tại tọa độ click bằng flood-fill
+ * trực tiếp trên lưới 15 m, kèm tâm khoảnh, xã và chỉ số địa hình chủ đạo.
  */
-async function inspectForestPatch(lng, lat, fromYear, toYear, show = 'all') {
+async function inspectForestPatch(lng, lat, fromYear, toYear, show = 'all', { pool = null } = {}) {
   if (fromYear >= toYear) {
     return { found: false };
   }
 
-  const state = await loadForestGrid();
+  const [state, terrainState] = await Promise.all([
+    loadForestGrid(),
+    loadTerrainClassesGrid().catch(() => null)
+  ]);
   if (!state) return { found: false };
+
   const { meta, grid, pxW, pxH, rowHa } = state;
+  const terrainGrid = terrainState ? terrainState.grid : null;
   const [mx, my] = lonLatToMercator(lng, lat);
   const cx = Math.floor((mx - meta.left) / pxW);
   const cy = Math.floor((meta.top - my) / pxH);
@@ -591,6 +612,11 @@ async function inspectForestPatch(lng, lat, fromYear, toYear, show = 'all') {
   const showLoss = show === 'all' || show === 'loss';
   const showGain = show === 'all' || show === 'gain';
 
+  const matchesTarget = (idx) => {
+    const cls = classifyCell(grid[idx], true, fromBit, toBit, showLoss, showGain);
+    return cls === 2 || cls === 3 ? cls : 0;
+  };
+
   let startX = -1;
   let startY = -1;
   let targetClass = 0;
@@ -601,7 +627,7 @@ async function inspectForestPatch(lng, lat, fromYear, toYear, show = 'all') {
     const nx = cx + dx;
     const ny = cy + dy;
     if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
-    const cls = classifyCell(grid[ny * width + nx], true, fromBit, toBit, showLoss, showGain);
+    const cls = matchesTarget(ny * width + nx);
     if (cls === 2 || cls === 3) {
       startX = nx;
       startY = ny;
@@ -621,29 +647,55 @@ async function inspectForestPatch(lng, lat, fromYear, toYear, show = 'all') {
   let head = 0;
   let areaHa = 0;
   let truncated = false;
+  let sumX = 0;
+  let sumY = 0;
+
+  const isLossPatch = targetClass === 2;
+  let steepHa = 0;
+  let highElevHa = 0;
+  let veryHighHa = 0;
+  let maxSlopeClass = 0;
+  const elevClassHa = new Float64Array(ELEV_BAND_LABELS.length);
+  const slopeClassHa = new Float64Array(SLOPE_BAND_LABELS.length);
 
   while (head < queue.length) {
     const idx = queue[head];
     head += 1;
     const y = Math.floor(idx / width);
     const x = idx - y * width;
-    areaHa += rowHa[y];
+    const cellHa = rowHa[y];
+    areaHa += cellHa;
+    sumX += x;
+    sumY += y;
+
+    if (terrainGrid) {
+      const tc = terrainGrid[idx];
+      const eCls = tc & 0x0f;
+      const sCls = tc >> 4;
+      if (eCls > 0 && eCls < ELEV_BAND_LABELS.length) elevClassHa[eCls] += cellHa;
+      if (sCls > 0 && sCls < SLOPE_BAND_LABELS.length) {
+        slopeClassHa[sCls] += cellHa;
+        if (sCls > maxSlopeClass) maxSlopeClass = sCls;
+      }
+      const isSteep = sCls >= 4;
+      const isHigh = eCls >= 5;
+      if (isSteep) steepHa += cellHa;
+      if (isHigh) highElevHa += cellHa;
+      if (isSteep && isHigh) veryHighHa += cellHa;
+    }
 
     if (visited.size >= MAX_INSPECT_PIXELS) {
       truncated = true;
       continue;
     }
 
-    const neighbors = [];
-    if (x > 0) neighbors.push(idx - 1);
-    if (x + 1 < width) neighbors.push(idx + 1);
-    if (y > 0) neighbors.push(idx - width);
-    if (y + 1 < height) neighbors.push(idx + width);
-
-    for (const nIdx of neighbors) {
+    for (const [dx, dy] of PATCH_NEIGHBOR_OFFSETS) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+      const nIdx = ny * width + nx;
       if (visited.has(nIdx)) continue;
-      const nCls = classifyCell(grid[nIdx], true, fromBit, toBit, showLoss, showGain);
-      if (nCls === targetClass) {
+      if (matchesTarget(nIdx) === targetClass) {
         visited.add(nIdx);
         queue.push(nIdx);
       }
@@ -654,21 +706,104 @@ async function inspectForestPatch(lng, lat, fromYear, toYear, show = 'all') {
     ? traceComponentRings(visited, meta, pxW, pxH)
     : null;
 
+  const avgX = sumX / visited.size;
+  const avgY = sumY / visited.size;
+  const [centroidLng, centroidLat] = mercatorToLonLat(
+    meta.left + (avgX + 0.5) * pxW,
+    meta.top - (avgY + 0.5) * pxH
+  );
+
+  let terrain = null;
+  if (terrainGrid && areaHa > 0) {
+    let domElevIdx = 0;
+    for (let i = 1; i < ELEV_BAND_LABELS.length; i += 1) {
+      if (elevClassHa[i] > elevClassHa[domElevIdx]) domElevIdx = i;
+    }
+    let domSlopeIdx = 0;
+    for (let i = 1; i < SLOPE_BAND_LABELS.length; i += 1) {
+      if (slopeClassHa[i] > slopeClassHa[domSlopeIdx]) domSlopeIdx = i;
+    }
+    terrain = {
+      steep_ha: Number(steepHa.toFixed(2)),
+      steep_pct: Number(((steepHa / areaHa) * 100).toFixed(1)),
+      high_elev_ha: Number(highElevHa.toFixed(2)),
+      high_elev_pct: Number(((highElevHa / areaHa) * 100).toFixed(1)),
+      very_high_ha: Number(veryHighHa.toFixed(2)),
+      dominant_elev_band: domElevIdx > 0 ? ELEV_BAND_LABELS[domElevIdx] : null,
+      dominant_slope_band: domSlopeIdx > 0 ? SLOPE_BAND_LABELS[domSlopeIdx] : null,
+      max_slope_band: maxSlopeClass > 0 ? SLOPE_BAND_LABELS[maxSlopeClass] : null
+    };
+  }
+
+  let commune = null;
+  if (pool) {
+    const communeRes = await pool.query(
+      'SELECT ma_xa, ten_xa FROM xa WHERE ST_Covers(geom, ST_SetSRID(ST_MakePoint($1, $2), 4326)) LIMIT 1',
+      [centroidLng, centroidLat]
+    ).catch(() => null);
+    if (communeRes?.rows?.[0]) {
+      commune = { ma_xa: communeRes.rows[0].ma_xa, ten_xa: communeRes.rows[0].ten_xa };
+    }
+  }
+
+  const areaRounded = Number(areaHa.toFixed(2));
+  const kind = isLossPatch ? 'loss' : 'gain';
+
   return {
     found: true,
-    kind: targetClass === 2 ? 'loss' : 'gain',
+    kind,
     from: fromYear,
     to: toYear,
-    area_ha: Number(areaHa.toFixed(2)),
+    center: { lng: centroidLng, lat: centroidLat },
+    area_ha: areaRounded,
     pixel_count: visited.size,
     truncated,
+    commune,
+    terrain,
     feature: geometry
       ? {
           type: 'Feature',
-          properties: { kind: targetClass === 2 ? 'loss' : 'gain', area_ha: Number(areaHa.toFixed(2)) },
+          properties: {
+            kind,
+            area_ha: areaRounded
+          },
           geometry
         }
       : null
+  };
+}
+
+const FOREST_STATUS_BY_CODE = ['none', 'stable', 'loss', 'gain'];
+
+/**
+ * Tạo hàm lấy mẫu trạng thái lớp phủ rừng O(1) tại tọa độ EPSG:3857 từ lưới 15 m trong RAM.
+ */
+async function getForestSampler(fromYear, toYear) {
+  const state = await loadForestGrid();
+  if (!state) return null;
+  const { meta, grid, pxW, pxH } = state;
+  const minYear = Array.isArray(meta.years) && meta.years.length > 0 ? meta.years[0] : 2017;
+  const maxYear = Array.isArray(meta.years) && meta.years.length > 0 ? meta.years[meta.years.length - 1] : 2025;
+  const safeFrom = Math.max(minYear, Math.min(maxYear, fromYear));
+  const safeTo = Math.max(minYear, Math.min(maxYear, toYear));
+  const hasFrom = safeFrom < safeTo;
+  const fromBit = safeFrom - minYear;
+  const toBit = safeTo - minYear;
+
+  return {
+    from: safeFrom,
+    to: safeTo,
+    sampleAtMercator(mx, my) {
+      const col = Math.floor((mx - meta.left) / pxW);
+      const row = Math.floor((meta.top - my) / pxH);
+      if (col < 0 || col >= meta.width || row < 0 || row >= meta.height) {
+        return null;
+      }
+      const cell = grid[row * meta.width + col];
+      if ((cell & 0x8000) === 0) return null;
+      const code = classifyCell(cell, hasFrom, fromBit, toBit, true, true);
+      return FOREST_STATUS_BY_CODE[code] || 'none';
+    }
   };
 }
 
@@ -683,5 +818,6 @@ module.exports = {
   traceComponentRings,
   renderForestRangeTile,
   renderTerrainClassTile,
-  inspectForestPatch
+  inspectForestPatch,
+  getForestSampler
 };

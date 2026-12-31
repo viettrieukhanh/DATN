@@ -1,5 +1,9 @@
 const fs = require('fs');
 const path = require('path');
+const { tableExists, buildPendingDataResponse } = require('../utils/dbHelpers');
+const { getForestSampler } = require('./forestTileService');
+
+const EARTH_RADIUS_M = 6371008.8;
 
 const ORIGIN_SHIFT = 20037508.342789244;
 const MAX_MERCATOR_LAT = 85.05112878;
@@ -326,18 +330,336 @@ async function getElevationAt(lng, lat, { pool } = {}) {
   };
 }
 
-async function getElevationProfile(coordinates) {
+function haversineMeters(lng1, lat1, lng2, lat2) {
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2
+    + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+function round1(v) {
+  return Math.round(v * 10) / 10;
+}
+
+function indexToVertexLabel(idx) {
+  let n = idx;
+  let label = '';
+  do {
+    label = String.fromCharCode(65 + (n % 26)) + label;
+    n = Math.floor(n / 26) - 1;
+  } while (n >= 0);
+  return label;
+}
+
+/**
+ * Truy vấn thống kê địa hình (bảng `dia_hinh`, gồm các cột phân bố JSONB) toàn tỉnh hoặc theo mã xã.
+ */
+async function getTerrainStats(pool, { maXa = null } = {}) {
+  const hasTable = await tableExists(pool, 'dia_hinh');
+  if (!hasTable) {
+    return buildPendingDataResponse(
+      'dia_hinh',
+      'Bảng thống kê địa hình cấp xã chưa được nạp dữ liệu.'
+    );
+  }
+
+  const params = [];
+  let whereExtra = '';
+  if (maXa) {
+    params.push(maXa);
+    whereExtra = `WHERE dh.ma_xa = $1`;
+  }
+
+  const result = await pool.query(
+    `
+      SELECT dh.ma_xa, x.ten_xa, x.dien_tich_km2::float AS dien_tich_km2,
+             dh.do_cao_min::float AS do_cao_min,
+             dh.do_cao_max::float AS do_cao_max,
+             dh.do_cao_tb::float AS do_cao_tb,
+             dh.do_doc_tb::float AS do_doc_tb,
+             dh.pct_doc_15::float AS pct_doc_15,
+             dh.pct_doc_cao::float AS pct_doc_cao,
+             dh.phan_bo_dai_cao,
+             dh.phan_bo_do_doc,
+             dh.phan_bo_huong_suon,
+             dh.dt_tinh_ha::float AS dt_tinh_ha
+      FROM dia_hinh dh
+      JOIN xa x ON x.ma_xa = dh.ma_xa
+      ${whereExtra}
+      ORDER BY x.ten_xa ASC
+    `,
+    params
+  );
+
+  return { ready: true, data: result.rows };
+}
+
+/**
+ * Lấy mẫu độ cao (m), độ dốc (°), xã/phường đi qua, các đỉnh A/B/C..., điểm cực trị
+ * và tùy chọn trạng thái phủ rừng dọc theo tuyến polyline WGS84.
+ */
+async function getElevationProfile(coordinates, { sampleCount = null, forestFrom = null, forestTo = null, pool = null } = {}) {
+  const points = Array.isArray(coordinates)
+    ? coordinates
+        .filter(
+          (c) => Array.isArray(c)
+            && c.length >= 2
+            && Number.isFinite(Number(c[0]))
+            && Number.isFinite(Number(c[1]))
+            && Number(c[0]) >= -180 && Number(c[0]) <= 180
+            && Number(c[1]) >= -90 && Number(c[1]) <= 90
+        )
+        .map((c) => [Number(c[0]), Number(c[1])])
+    : [];
+
+  if (points.length < 2) {
+    return {
+      ready: true,
+      inside: false,
+      points_count: points.length,
+      total_distance_m: 0,
+      min_elevation_m: null,
+      max_elevation_m: null,
+      avg_elevation_m: null,
+      elevation_gain_m: 0,
+      elevation_loss_m: 0,
+      max_slope_deg: null,
+      valid_count: 0,
+      samples: [],
+      message: 'Cần tối thiểu 2 cặp tọa độ [lng, lat] hợp lệ.'
+    };
+  }
+
+  const demMeta = openGeoTiff(RASTER_FILES.dem);
+  if (!demMeta) {
+    return {
+      ready: false,
+      inside: false,
+      points_count: points.length,
+      total_distance_m: 0,
+      samples: [],
+      message: 'Chưa tìm thấy file DEM_ThaiNguyen.tif để dựng mặt cắt địa hình.'
+    };
+  }
+
+  const slopeMeta = openGeoTiff(RASTER_FILES.slope);
+  const wantForest = Number.isInteger(forestFrom) && Number.isInteger(forestTo);
+  const forestSampler = wantForest ? await getForestSampler(forestFrom, forestTo) : null;
+  const cum = [0];
+  for (let i = 1; i < points.length; i += 1) {
+    const segM = haversineMeters(points[i - 1][0], points[i - 1][1], points[i][0], points[i][1]);
+    cum.push(cum[i - 1] + segM);
+  }
+  const totalDistanceM = cum[cum.length - 1];
+
+  const desiredCount = Number.isInteger(sampleCount)
+    ? Math.max(10, Math.min(300, sampleCount))
+    : totalDistanceM > 0
+      ? Math.max(40, Math.min(180, Math.round(totalDistanceM / 25)))
+      : 2;
+
+  const samples = [];
+  let segIdx = 0;
+  let validCount = 0;
+  let minElev = Infinity;
+  let maxElev = -Infinity;
+  let sumElev = 0;
+  let gainM = 0;
+  let lossM = 0;
+  let prevElev = null;
+  let maxSlope = null;
+  let minExtreme = null;
+  let maxExtreme = null;
+  let steepestExtreme = null;
+  const fCounts = { stable: 0, loss: 0, gain: 0, none: 0 };
+  let fValid = 0;
+
+  for (let k = 0; k < desiredCount; k += 1) {
+    const targetDist = totalDistanceM > 0 ? (k / (desiredCount - 1)) * totalDistanceM : 0;
+    while (segIdx < cum.length - 2 && cum[segIdx + 1] < targetDist) {
+      segIdx += 1;
+    }
+    const segStart = cum[segIdx];
+    const segLen = cum[segIdx + 1] - segStart;
+    const t = segLen > 0 ? Math.max(0, Math.min(1, (targetDist - segStart) / segLen)) : 0;
+    const lng = points[segIdx][0] + t * (points[segIdx + 1][0] - points[segIdx][0]);
+    const lat = points[segIdx][1] + t * (points[segIdx + 1][1] - points[segIdx][1]);
+
+    const { x, y } = lngLatToMercator(lng, lat);
+    const rawDem = readGeoTiffPixel(demMeta, x, y);
+    const rawSlope = readGeoTiffPixel(slopeMeta, x, y);
+
+    const elevation_m = rawDem !== null ? round1(rawDem) : null;
+    const slope_deg = rawSlope !== null && rawSlope >= 0 ? round1(rawSlope) : null;
+    const slope_class = classifySlope(slope_deg);
+
+    if (elevation_m !== null) {
+      validCount += 1;
+      if (elevation_m < minElev) {
+        minElev = elevation_m;
+        minExtreme = {
+          sample_index: k,
+          distance_m: round1(targetDist),
+          lng: Number(lng.toFixed(6)),
+          lat: Number(lat.toFixed(6)),
+          elevation_m,
+          slope_deg
+        };
+      }
+      if (elevation_m > maxElev) {
+        maxElev = elevation_m;
+        maxExtreme = {
+          sample_index: k,
+          distance_m: round1(targetDist),
+          lng: Number(lng.toFixed(6)),
+          lat: Number(lat.toFixed(6)),
+          elevation_m,
+          slope_deg
+        };
+      }
+      sumElev += elevation_m;
+      if (prevElev !== null) {
+        const diff = elevation_m - prevElev;
+        if (diff > 0) gainM += diff;
+        else if (diff < 0) lossM += -diff;
+      }
+      prevElev = elevation_m;
+    } else {
+      prevElev = null;
+    }
+
+    if (slope_deg !== null && (maxSlope === null || slope_deg > maxSlope)) {
+      maxSlope = slope_deg;
+      steepestExtreme = {
+        sample_index: k,
+        distance_m: round1(targetDist),
+        lng: Number(lng.toFixed(6)),
+        lat: Number(lat.toFixed(6)),
+        elevation_m,
+        slope_deg
+      };
+    }
+
+    const sample = {
+      distance_m: round1(targetDist),
+      lng: Number(lng.toFixed(6)),
+      lat: Number(lat.toFixed(6)),
+      elevation_m,
+      slope_deg,
+      slope_class,
+      commune_name: null
+    };
+    if (forestSampler) {
+      const fStatus = forestSampler.sampleAtMercator(x, y);
+      sample.forest_status = fStatus;
+      if (fStatus) {
+        fValid += 1;
+        fCounts[fStatus] += 1;
+      }
+    }
+    samples.push(sample);
+  }
+
+  // Vị trí các đỉnh A, B, C... trên tuyến vẽ
+  const vertices = points.map((pt, idx) => {
+    const { x, y } = lngLatToMercator(pt[0], pt[1]);
+    const rawDem = readGeoTiffPixel(demMeta, x, y);
+    const rawSlope = readGeoTiffPixel(slopeMeta, x, y);
+    return {
+      label: indexToVertexLabel(idx),
+      lng: Number(pt[0].toFixed(6)),
+      lat: Number(pt[1].toFixed(6)),
+      distance_m: round1(cum[idx]),
+      elevation_m: rawDem !== null ? round1(rawDem) : null,
+      slope_deg: rawSlope !== null && rawSlope >= 0 ? round1(rawSlope) : null
+    };
+  });
+
+  // Truy vấn tên xã/phường cho toàn bộ mẫu trong 1 câu SQL PostGIS (dùng GiST index)
+  const communes_crossed = [];
+  if (pool && samples.length > 0) {
+    try {
+      const lngs = samples.map((s) => s.lng);
+      const lats = samples.map((s) => s.lat);
+      const { rows } = await pool.query(
+        `
+          WITH pts AS (
+            SELECT ord::int AS ord, ST_SetSRID(ST_MakePoint(lng, lat), 4326) AS g
+            FROM unnest($1::float8[], $2::float8[]) WITH ORDINALITY AS t(lng, lat, ord)
+          )
+          SELECT p.ord, cx.ten_xa
+          FROM pts p
+          LEFT JOIN LATERAL (
+            SELECT x.ten_xa
+            FROM xa x
+            WHERE ST_Covers(x.geom, p.g)
+            LIMIT 1
+          ) cx ON true
+          ORDER BY p.ord ASC
+        `,
+        [lngs, lats]
+      );
+      const seen = new Set();
+      for (const row of rows) {
+        const s = samples[row.ord - 1];
+        if (!s) continue;
+        s.commune_name = row.ten_xa || null;
+        if (row.ten_xa && !seen.has(row.ten_xa)) {
+          seen.add(row.ten_xa);
+          communes_crossed.push(row.ten_xa);
+        }
+      }
+    } catch {
+      // Giữ mặt cắt hoạt động khi bảng xã chưa sẵn sàng hoặc unit test không có DB
+    }
+  }
+
+  const forest_summary = forestSampler && fValid > 0
+    ? {
+        from: forestSampler.from,
+        to: forestSampler.to,
+        valid_count: fValid,
+        stable_pct: round1((fCounts.stable / fValid) * 100),
+        loss_pct: round1((fCounts.loss / fValid) * 100),
+        gain_pct: round1((fCounts.gain / fValid) * 100),
+        none_pct: round1((fCounts.none / fValid) * 100),
+        stable_m: round1((fCounts.stable / fValid) * totalDistanceM),
+        loss_m: round1((fCounts.loss / fValid) * totalDistanceM),
+        gain_m: round1((fCounts.gain / fValid) * totalDistanceM),
+        none_m: round1((fCounts.none / fValid) * totalDistanceM)
+      }
+    : null;
+
   return {
-    ready: false,
-    points_count: Array.isArray(coordinates) ? coordinates.length : 0,
-    samples: [],
-    message: 'Dịch vụ tính mặt cắt địa hình dọc tuyến từ DEM sẽ hoàn thiện sau.'
+    ready: true,
+    inside: validCount > 0,
+    points_count: points.length,
+    total_distance_m: round1(totalDistanceM),
+    min_elevation_m: validCount > 0 ? round1(minElev) : null,
+    max_elevation_m: validCount > 0 ? round1(maxElev) : null,
+    avg_elevation_m: validCount > 0 ? round1(sumElev / validCount) : null,
+    elevation_gain_m: round1(gainM),
+    elevation_loss_m: round1(lossM),
+    max_slope_deg: maxSlope,
+    valid_count: validCount,
+    vertices,
+    extremes: {
+      min: minExtreme,
+      max: maxExtreme,
+      steepest: steepestExtreme
+    },
+    communes_crossed,
+    ...(forestSampler ? { forest_summary } : {}),
+    samples
   };
 }
 
 module.exports = {
   getElevationAt,
   getElevationProfile,
+  getTerrainStats,
   classifySlope,
   classifyAspect
 };

@@ -72,7 +72,7 @@ function fmtLength(m: number): string {
 
 /**
  * Thanh công cụ nổi 1 hàng giữa-trên bản đồ theo ngữ cảnh khi bật chế độ "Chỉnh sửa địa danh".
- * Gom toàn bộ công cụ hình học (Dời điểm, Nắn đỉnh, Cắt bỏ, Tách, Nối dài, Gộp) về 1 chỗ.
+ * Gom toàn bộ công cụ hình học (Dời điểm, Nắn đỉnh, Cắt bỏ, Tách, Nối đỉnh, Gộp) về 1 chỗ.
  */
 export const EditToolbar: React.FC<EditToolbarProps> = ({
   targetGeomKind,
@@ -106,6 +106,7 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
   const moduleMode = useAppStore((s) => s.moduleMode);
   const isPlaceEditMode = useAppStore((s) => s.isPlaceEditMode);
   const setIsPlaceEditMode = useAppStore((s) => s.setIsPlaceEditMode);
+  const isToolsRibbonOpen = useAppStore((s) => s.isToolsRibbonOpen);
   const userRole = useAppStore((s) => s.userRole);
   const proposalMode = useAppStore((s) => s.proposalMode);
   const setProposalMode = useAppStore((s) => s.setProposalMode);
@@ -149,6 +150,12 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
     return null;
   }
 
+  // Khi Ribbon đang mở và chưa chọn đối tượng có công cụ con (Dời điểm / Sửa tuyến),
+  // ẩn hẳn EditToolbar để tránh thẻ trắng trơ trọi nút X và lặp lại bộ đếm đỉnh trong modal.
+  if (isToolsRibbonOpen && targetGeomKind === null) {
+    return null;
+  }
+
   const pickMode = (next: ProposalMode) => {
     onClearAllDraft();
     if (next === 'add_point' || next === 'add_line') {
@@ -164,56 +171,62 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
     <div
       role="toolbar"
       aria-label="Thanh công cụ chỉnh sửa địa danh"
-      className="pointer-events-auto absolute top-3 sm:top-4 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-2rem)] bg-white/95 backdrop-blur-sm border border-[#d8e4e0] rounded-xl shadow-lg px-2 py-1.5 flex flex-col items-center gap-1.5"
+      className="ui-slide-down pointer-events-auto max-w-full bg-white border border-slate-200 rounded-xl shadow-lg px-2 py-1.5 flex flex-col items-center gap-1.5"
       onMouseEnter={(e) => e.stopPropagation()}
       onMouseMove={(e) => e.stopPropagation()}
     >
       <div className="flex items-center gap-1 flex-nowrap whitespace-nowrap max-w-full overflow-x-auto">
-        <button
-          type="button"
-          aria-pressed={isSelectMode}
-          onClick={() => pickMode('none')}
-          className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
-            isSelectMode
-              ? 'bg-[#0f766e] text-white border-[#0f766e]'
-              : 'bg-white text-[#0f241f] border-[#d8e4e0] hover:bg-[#edf4f2]'
-          }`}
-        >
-          <MousePointerClick className="w-3.5 h-3.5 shrink-0" />
-          <span>Chọn</span>
-        </button>
+        {!isToolsRibbonOpen && (
+          <>
+            <button
+              type="button"
+              aria-pressed={isSelectMode}
+              onClick={() => pickMode('none')}
+              className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                isSelectMode
+                  ? 'bg-[#047857] text-white border-[#047857]'
+                  : 'bg-white text-[#1e293b] border-[#e6ebf1] hover:bg-[#f1f5f9]'
+              }`}
+            >
+              <MousePointerClick className="w-3.5 h-3.5 shrink-0" />
+              <span>Chọn</span>
+            </button>
 
-        <button
-          type="button"
-          aria-pressed={proposalMode === 'add_point'}
-          onClick={() => pickMode('add_point')}
-          className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
-            proposalMode === 'add_point'
-              ? 'bg-[#0f766e] text-white border-[#0f766e]'
-              : 'bg-white text-[#0f241f] border-[#d8e4e0] hover:bg-[#edf4f2]'
-          }`}
-        >
-          <PlusCircle className="w-3.5 h-3.5 shrink-0" />
-          <span>Thêm điểm</span>
-        </button>
+            <button
+              type="button"
+              aria-pressed={proposalMode === 'add_point'}
+              onClick={() => pickMode('add_point')}
+              className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                proposalMode === 'add_point'
+                  ? 'bg-[#047857] text-white border-[#047857]'
+                  : 'bg-white text-[#1e293b] border-[#e6ebf1] hover:bg-[#f1f5f9]'
+              }`}
+            >
+              <PlusCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>Thêm điểm</span>
+            </button>
 
-        <button
-          type="button"
-          aria-pressed={proposalMode === 'add_line'}
-          onClick={() => pickMode('add_line')}
-          className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
-            proposalMode === 'add_line'
-              ? 'bg-[#0f766e] text-white border-[#0f766e]'
-              : 'bg-white text-[#0f241f] border-[#d8e4e0] hover:bg-[#edf4f2]'
-          }`}
-        >
-          <Spline className="w-3.5 h-3.5 shrink-0" />
-          <span>Thêm tuyến</span>
-        </button>
+            <button
+              type="button"
+              aria-pressed={proposalMode === 'add_line'}
+              onClick={() => pickMode('add_line')}
+              className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                proposalMode === 'add_line'
+                  ? 'bg-[#047857] text-white border-[#047857]'
+                  : 'bg-white text-[#1e293b] border-[#e6ebf1] hover:bg-[#f1f5f9]'
+              }`}
+            >
+              <Spline className="w-3.5 h-3.5 shrink-0" />
+              <span>Thêm tuyến</span>
+            </button>
+          </>
+        )}
 
         {targetGeomKind === 'point' && (
           <>
-            <span className="h-5 w-px bg-[#d8e4e0] mx-0.5 hidden sm:inline-block" aria-hidden="true" />
+            {!isToolsRibbonOpen && (
+              <span className="h-5 w-px bg-[#e2e8f0] mx-0.5 hidden sm:inline-block" aria-hidden="true" />
+            )}
             <button
               type="button"
               aria-pressed={isRelocating}
@@ -221,7 +234,7 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
               className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
                 isRelocating
                   ? 'bg-amber-500 text-white border-amber-600'
-                  : 'bg-white text-[#0f766e] border-[#0f766e]/40 hover:bg-[#edf4f2]'
+                  : 'bg-white text-[#059669] border-[#047857]/40 hover:bg-[#f1f5f9]'
               }`}
             >
               <MapPin className="w-3.5 h-3.5 shrink-0" />
@@ -232,13 +245,15 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
 
         {targetGeomKind === 'line' && (
           <>
-            <span className="h-5 w-px bg-[#d8e4e0] mx-0.5 hidden sm:inline-block" aria-hidden="true" />
+            {!isToolsRibbonOpen && (
+              <span className="h-5 w-px bg-[#e2e8f0] mx-0.5 hidden sm:inline-block" aria-hidden="true" />
+            )}
             {(
               [
                 ['nan_chinh', 'Nắn đỉnh', Move],
                 ['cat_bo', 'Cắt bỏ', Scissors],
                 ['tach', 'Tách', Split],
-                ['noi_dai', 'Nối dài', GitBranchPlus],
+                ['noi_dai', 'Nối đỉnh', GitBranchPlus],
                 ['gop', 'Gộp', Merge]
               ] as const
             ).map(([kind, label, Icon]) => (
@@ -249,8 +264,8 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
                 onClick={() => onSelectLineTool(kind)}
                 className={`h-8 px-2 rounded-lg border text-xs font-medium inline-flex items-center gap-1 transition-colors ${
                   lineEditKind === kind
-                    ? 'bg-[#0f766e] text-white border-[#0f766e]'
-                    : 'bg-white text-[#0f241f] border-[#d8e4e0] hover:bg-[#edf4f2]'
+                    ? 'bg-[#047857] text-white border-[#047857]'
+                    : 'bg-white text-[#1e293b] border-[#e6ebf1] hover:bg-[#f1f5f9]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -258,7 +273,7 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
               </button>
             ))}
 
-            {editStepCount > 0 && (
+            {!isToolsRibbonOpen && editStepCount > 0 && (
               <>
                 <button
                   type="button"
@@ -273,7 +288,7 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
                   type="button"
                   onClick={onResetGeometry}
                   title="Khôi phục về hình học gốc"
-                  className="h-8 px-2 rounded-lg border border-[#d8e4e0] bg-white hover:bg-[#edf4f2] text-[#475e58] hover:text-[#0f241f] text-xs font-medium inline-flex items-center gap-1"
+                  className="h-8 px-2 rounded-lg border border-[#e6ebf1] bg-white hover:bg-[#f1f5f9] text-[#334155] hover:text-[#1e293b] text-xs font-medium inline-flex items-center gap-1"
                 >
                   <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                   <span>Về gốc</span>
@@ -283,7 +298,9 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
           </>
         )}
 
-        <span className="h-5 w-px bg-[#d8e4e0] mx-0.5 shrink-0" aria-hidden="true" />
+        {(!isToolsRibbonOpen || targetGeomKind !== null) && (
+          <span className="h-5 w-px bg-[#e2e8f0] mx-0.5 shrink-0" aria-hidden="true" />
+        )}
 
         <button
           type="button"
@@ -292,7 +309,7 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
             setIsPlaceEditMode(false);
           }}
           title="Đóng chế độ chỉnh sửa"
-          className="h-8 w-8 shrink-0 rounded-lg border border-[#d8e4e0] bg-white hover:bg-[#edf4f2] text-[#475e58] hover:text-[#0f241f] inline-flex items-center justify-center transition-colors"
+          className="h-8 w-8 shrink-0 rounded-lg border border-[#e6ebf1] bg-white hover:bg-[#f1f5f9] text-[#334155] hover:text-[#1e293b] inline-flex items-center justify-center transition-colors"
         >
           <X className="w-4 h-4" />
         </button>
@@ -300,7 +317,7 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
 
       {/* Hàng 2: dải thao tác nhanh theo đúng công cụ đang bật */}
       {isLineTarget && lineEditKind !== null ? (
-        <div className="w-full bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 flex-wrap text-[11px]">
+        <div className="ui-slide-down w-full bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 flex-wrap text-[11px]">
           {lineEditKind === 'nan_chinh' && (
             <>
               <span>
@@ -327,12 +344,12 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
                   onClick={() => {
                     if (reshapeGeometry) onConfirmLineTool(reshapeGeometry, { kind: 'nan_chinh' });
                   }}
-                  className="h-7 px-2.5 rounded bg-[#0f766e] hover:bg-[#0d655e] text-white font-semibold inline-flex items-center gap-1 disabled:opacity-45"
+                  className="h-7 px-2.5 rounded bg-[#047857] hover:bg-[#065f46] text-white font-semibold inline-flex items-center gap-1 disabled:opacity-45"
                 >
                   <Check className="w-3.5 h-3.5" />
                   Xác nhận
                 </button>
-                {reshapeChangeCount > 0 && (
+                {!isToolsRibbonOpen && reshapeChangeCount > 0 && (
                   <button
                     type="button"
                     onClick={onResetReshape}
@@ -405,7 +422,7 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
                       value={tenDoan2}
                       onChange={(e) => onChangeTenDoan2(e.target.value)}
                       placeholder="Tên đoạn 2 (tùy chọn)"
-                      className="h-7 w-40 px-2 rounded border border-amber-300 bg-white text-[11px] text-[#0f241f]"
+                      className="h-7 w-40 px-2 rounded border border-amber-300 bg-white text-[11px] text-[#1e293b]"
                     />
                   )}
                 </div>
@@ -431,18 +448,20 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
                         );
                       }
                     }}
-                    className="h-7 px-2.5 rounded bg-[#0f766e] hover:bg-[#0d655e] text-white font-semibold inline-flex items-center gap-1"
+                    className="h-7 px-2.5 rounded bg-[#047857] hover:bg-[#065f46] text-white font-semibold inline-flex items-center gap-1"
                   >
                     <Check className="w-3.5 h-3.5" />
                     {lineEditKind === 'cat_bo' ? 'Xác nhận cắt' : 'Xác nhận tách'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={onClearToolDraft}
-                    className="h-7 px-2 rounded bg-white border border-amber-300 font-medium"
-                  >
-                    Chọn lại
-                  </button>
+                  {!isToolsRibbonOpen && (
+                    <button
+                      type="button"
+                      onClick={onClearToolDraft}
+                      className="h-7 px-2 rounded bg-white border border-amber-300 font-medium"
+                    >
+                      Chọn lại
+                    </button>
+                  )}
                 </div>
               </>
             )
@@ -464,13 +483,13 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
                   <button
                     type="button"
                     onClick={() => onConfirmLineTool(extendResult.geometry, { kind: 'noi_dai' })}
-                    className="h-7 px-2.5 rounded bg-[#0f766e] hover:bg-[#0d655e] text-white font-semibold inline-flex items-center gap-1"
+                    className="h-7 px-2.5 rounded bg-[#047857] hover:bg-[#065f46] text-white font-semibold inline-flex items-center gap-1"
                   >
                     <Check className="w-3.5 h-3.5" />
                     Xác nhận nối
                   </button>
                 )}
-                {draftLine.length > 0 && (
+                {!isToolsRibbonOpen && draftLine.length > 0 && (
                   <>
                     <button
                       type="button"
@@ -535,26 +554,28 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
                     <button
                       type="button"
                       onClick={() => onConfirmLineTool(mergeResult.geometry, { kind: 'gop', mergeTargetId: mergeTarget.id })}
-                      className="h-7 px-2.5 rounded bg-[#0f766e] hover:bg-[#0d655e] text-white font-semibold inline-flex items-center gap-1"
+                      className="h-7 px-2.5 rounded bg-[#047857] hover:bg-[#065f46] text-white font-semibold inline-flex items-center gap-1"
                     >
                       <Check className="w-3.5 h-3.5" />
                       Xác nhận gộp
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={onClearMergeTarget}
-                    className="h-7 px-2 rounded bg-white border border-amber-300 font-medium"
-                  >
-                    Chọn tuyến khác
-                  </button>
+                  {!isToolsRibbonOpen && (
+                    <button
+                      type="button"
+                      onClick={onClearMergeTarget}
+                      className="h-7 px-2 rounded bg-white border border-amber-300 font-medium"
+                    >
+                      Chọn tuyến khác
+                    </button>
+                  )}
                 </div>
               </>
             )
           )}
         </div>
       ) : targetGeomKind === 'point' && isRelocating ? (
-        <div className="w-full bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 flex-wrap text-[11px]">
+        <div className="ui-slide-down w-full bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 flex-wrap text-[11px]">
           <span>
             {draftPoint ? (
               <>
@@ -565,7 +586,7 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
             )}
           </span>
           <div className="flex items-center gap-1.5">
-            {draftPoint && (
+            {!isToolsRibbonOpen && draftPoint && (
               <button
                 type="button"
                 onClick={onResetRelocate}
@@ -577,7 +598,7 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
             <button
               type="button"
               onClick={onToggleRelocate}
-              className="h-7 px-2.5 rounded bg-[#0f766e] hover:bg-[#0d655e] text-white font-semibold inline-flex items-center gap-1"
+              className="h-7 px-2.5 rounded bg-[#047857] hover:bg-[#065f46] text-white font-semibold inline-flex items-center gap-1"
             >
               <Check className="w-3.5 h-3.5" />
               Xong
@@ -585,26 +606,28 @@ export const EditToolbar: React.FC<EditToolbarProps> = ({
           </div>
         </div>
       ) : proposalMode === 'add_line' && draftLine.length > 0 ? (
-        <div className="w-full bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+        <div className="ui-slide-down w-full bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]">
           <span>
             Đang vẽ tuyến mới: <strong>{draftLine.length}</strong> đỉnh (tối thiểu 2 đỉnh).
           </span>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onUndoVertex}
-              className="h-7 px-2 rounded bg-white border border-amber-300 font-medium"
-            >
-              Hoàn tác đỉnh
-            </button>
-            <button
-              type="button"
-              onClick={onClearToolDraft}
-              className="h-7 px-2 rounded bg-white border border-amber-300 font-medium"
-            >
-              Xóa vẽ lại
-            </button>
-          </div>
+          {!isToolsRibbonOpen && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onUndoVertex}
+                className="h-7 px-2 rounded bg-white border border-amber-300 font-medium"
+              >
+                Hoàn tác đỉnh
+              </button>
+              <button
+                type="button"
+                onClick={onClearToolDraft}
+                className="h-7 px-2 rounded bg-white border border-amber-300 font-medium"
+              >
+                Xóa vẽ lại
+              </button>
+            </div>
+          )}
         </div>
       ) : null}
     </div>

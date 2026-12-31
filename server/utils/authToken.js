@@ -24,7 +24,7 @@ function isSessionActive(activeSessionId, sessionLastSeen, nowMs = Date.now(), t
 }
 
 function getTokenSecret() {
-  const raw = process.env.AUTH_TOKEN_SECRET || process.env.ADMIN_SECRET_KEY || '';
+  const raw = process.env.AUTH_TOKEN_SECRET || '';
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
@@ -64,7 +64,7 @@ function base64UrlEncode(buf) {
 
 function signAuthToken(user, sessionId) {
   const secret = getTokenSecret();
-  if (!secret) throw new Error('Thiếu khóa ký token (ADMIN_SECRET_KEY hoặc AUTH_TOKEN_SECRET).');
+  if (!secret) throw new Error('Thiếu khóa ký token (AUTH_TOKEN_SECRET).');
   if (typeof sessionId !== 'string' || !sessionId.trim()) {
     throw new Error('Thiếu mã phiên (sid) khi cấp token.');
   }
@@ -114,6 +114,7 @@ module.exports = {
   isStrictSingleSessionRole,
   getSessionTtlMs,
   isSessionActive,
+  getTokenSecret,
   hashPassword,
   verifyPassword,
   signAuthToken,

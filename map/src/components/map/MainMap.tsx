@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import MapGL, { Marker, NavigationControl, Popup, Source, Layer } from 'react-map-gl/maplibre';
+import MapGL, { Marker, NavigationControl, Source, Layer } from 'react-map-gl/maplibre';
 import type { MapRef, MapLayerMouseEvent } from 'react-map-gl/maplibre';
 import type { StyleSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -17,20 +17,31 @@ import {
   splitLineAtPoint,
   type LngLat
 } from '../../utils/lineGeometry';
-import { MapControls } from './MapControls';
+import { CompassControl, type CompassControlHandle } from './CompassControl';
+import { ToolsRibbon } from './ToolsRibbon';
 import { Terrain3DPanel } from './Terrain3DPanel';
 import { PlaceProposalModal } from './PlaceProposalModal';
 import { EditToolbar } from './EditToolbar';
 import { MeasureToolbar } from './MeasureToolbar';
+import { ElevationProfileCard } from './ElevationProfileCard';
 import { BatchPreviewBar, type BatchPreviewMeta } from './BatchPreviewBar';
 import { ProposalDetailCard } from './ProposalDetailCard';
+import { ProposalListPopup } from './ProposalListPopup';
 import { PlaceListDrawer } from './PlaceListDrawer';
 import { ReshapeMarkers } from './ReshapeMarkers';
 import {
   PLACE_LAYER_META,
   PROPOSAL_STATUS_META,
+  ROLE_META,
   resolveForestComparePair,
+  type BufferPlaceItem,
+  type ElevationProfileExtremes,
+  type ElevationProfileSample,
+  type ForestBufferPlacesResponse,
   type ForestCompareMode,
+  type ForestHotspotItem,
+  type ForestHotspotsResponse,
+  type ForestPatchTerrainInfo,
   type LineEditKind,
   type MeasureMode,
   type PlaceGroup,
@@ -74,7 +85,70 @@ interface SelectedForestZone {
   to: number;
   mode: ForestCompareMode;
   filter: string;
+  commune?: { ma_xa: string; ten_xa: string } | null;
+  terrain?: ForestPatchTerrainInfo | null;
   feature: GeoJSON.Feature | null;
+}
+
+const BUFFER_GROUP_SHORT_LABEL: Record<PlaceGroup, string> = {
+  dan_cu: 'Dân cư',
+  hanh_chinh: 'Trụ sở',
+  tv_tuyen: 'Sông suối',
+  kx_tuyen: 'Đường',
+  kx_diem: 'KT-XH',
+  tv_diem: 'Thủy văn',
+  sv_diem: 'Sơn văn'
+};
+
+const BUFFER_GROUP_ORDER: PlaceGroup[] = [
+  'dan_cu',
+  'tv_tuyen',
+  'kx_tuyen',
+  'hanh_chinh',
+  'kx_diem',
+  'tv_diem',
+  'sv_diem'
+];
+
+function formatBufferDistanceVi(distanceM: number): string {
+  if (!Number.isFinite(distanceM) || distanceM < 0) return '';
+  if (distanceM <= 15) return 'tại tâm';
+  if (distanceM < 1000) return `~${Math.round(distanceM)} m`;
+  return `~${(distanceM / 1000).toFixed(1).replace('.', ',')} km`;
+}
+
+/**
+ * Tạo GeoJSON Polygon hình tròn xấp xỉ trắc địa từ tâm (lng, lat) và bán kính km.
+ */
+function buildGeodesicCircle(lng: number, lat: number, radiusKm: number, steps = 64): GeoJSON.Feature<GeoJSON.Polygon> {
+  const R = 6371.0088;
+  const latRad = (lat * Math.PI) / 180;
+  const lngRad = (lng * Math.PI) / 180;
+  const d = radiusKm / R;
+  const sinLat = Math.sin(latRad);
+  const cosLat = Math.cos(latRad);
+  const sinD = Math.sin(d);
+  const cosD = Math.cos(d);
+  const coords: [number, number][] = [];
+
+  for (let i = 0; i <= steps; i += 1) {
+    const brng = (2 * Math.PI * i) / steps;
+    const pLat = Math.asin(sinLat * cosD + cosLat * sinD * Math.cos(brng));
+    const pLng = lngRad + Math.atan2(Math.sin(brng) * sinD * cosLat, cosD - sinLat * Math.sin(pLat));
+    coords.push([
+      Number(((pLng * 180) / Math.PI).toFixed(6)),
+      Number(((pLat * 180) / Math.PI).toFixed(6))
+    ]);
+  }
+
+  return {
+    type: 'Feature',
+    properties: {},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [coords]
+    }
+  };
 }
 
 interface InspectedTerrainPoint {
@@ -111,7 +185,7 @@ const INITIAL_VIEW_STATE = {
   bearing: 0
 };
 
-// Bản đồ nền chuẩn gl=VN&hl=vi đảm bảo hiển thị đúng chủ quyền Việt Nam (Map4D đọc key từ map/.env)
+// Bản đồ nền hỗ trợ Google Maps (gl=VN&hl=vi), ArcGIS World Topo & OpenStreetMap; vệ tinh hỗ trợ Google & ArcGIS World Imagery
 const MAP4D_API_KEY = (import.meta.env.VITE_MAP4D_API_KEY || '').trim();
 
 const BASE_MAP_STYLE: StyleSpecification = {
@@ -129,6 +203,25 @@ const BASE_MAP_STYLE: StyleSpecification = {
       maxzoom: 18,
       attribution: '&copy; Google Maps'
     },
+    'base-arcgis-tiles': {
+      type: 'raster',
+      tiles: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}'
+      ],
+      tileSize: 256,
+      // Vùng nông thôn Thái Nguyên chưa có tile z17+; khóa 15 để MapLibre tự overzoom thay vì hiện ô xám lỗi
+      maxzoom: 15,
+      attribution: '&copy; Esri, HERE, Garmin, OpenStreetMap contributors'
+    },
+    'base-osm-tiles': {
+      type: 'raster',
+      tiles: [
+        'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+      attribution: '&copy; OpenStreetMap contributors'
+    },
     'satellite-tiles': {
       type: 'raster',
       tiles: [
@@ -139,6 +232,15 @@ const BASE_MAP_STYLE: StyleSpecification = {
       tileSize: 256,
       maxzoom: 18,
       attribution: '&copy; Google Satellite'
+    },
+    'satellite-arcgis-tiles': {
+      type: 'raster',
+      tiles: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+      attribution: '&copy; Esri, Maxar, Earthstar Geographics'
     },
     ...(MAP4D_API_KEY
       ? {
@@ -162,9 +264,33 @@ const BASE_MAP_STYLE: StyleSpecification = {
       paint: { 'raster-opacity': 0.94 }
     },
     {
+      id: 'base-arcgis-tiles-layer',
+      type: 'raster',
+      source: 'base-arcgis-tiles',
+      minzoom: 0,
+      layout: { visibility: 'none' },
+      paint: { 'raster-opacity': 0.96 }
+    },
+    {
+      id: 'base-osm-tiles-layer',
+      type: 'raster',
+      source: 'base-osm-tiles',
+      minzoom: 0,
+      layout: { visibility: 'none' },
+      paint: { 'raster-opacity': 0.96 }
+    },
+    {
       id: 'satellite-tiles-layer',
       type: 'raster',
       source: 'satellite-tiles',
+      minzoom: 0,
+      layout: { visibility: 'none' },
+      paint: { 'raster-opacity': 0.96 }
+    },
+    {
+      id: 'satellite-arcgis-tiles-layer',
+      type: 'raster',
+      source: 'satellite-arcgis-tiles',
       minzoom: 0,
       layout: { visibility: 'none' },
       paint: { 'raster-opacity': 0.96 }
@@ -273,6 +399,8 @@ function buildInverseProvinceMask(boundary: GeoJSON.Feature | null): GeoJSON.Fea
 
 const PLACE_POINT_HIT_RADIUS_PX = 14;
 const PLACE_LINE_HIT_HALF_PX = 6;
+const EMPTY_PLACE_GROUPS: PlaceGroup[] = [];
+const EMPTY_MEASURE_POINTS: LngLat[] = [];
 
 interface PlaceHitResult {
   source_table: PlaceGroup;
@@ -375,16 +503,34 @@ export const MainMap: React.FC = () => {
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevTerrain3DRef = useRef(false);
   const proposalQueryHandledRef = useRef(false);
+  const zoomBadgeRef = useRef<HTMLDivElement>(null);
+  const compassRef = useRef<CompassControlHandle>(null);
+  const lastSyncedZoomRef = useRef<number>(8.5);
 
   const [mapLoaded, setMapLoaded] = useState(false);
   const [provinceBoundary, setProvinceBoundary] = useState<GeoJSON.Feature | null>(null);
   const [hoveredPlace, setHoveredPlace] = useState<PlaceHitResult | null>(null);
   const [selectedZone, setSelectedZone] = useState<SelectedForestZone | null>(null);
+  const [zoneCardExpanded, setZoneCardExpanded] = useState(true);
+  const [isolateSelectedZone, setIsolateSelectedZone] = useState(true);
+  const [bufferRadiusKm, setBufferRadiusKm] = useState<number>(0);
+  const [bufferState, setBufferState] = useState<{
+    key: string;
+    result: ForestBufferPlacesResponse | null;
+  }>({ key: '', result: null });
+  const [activeBufferGroup, setActiveBufferGroup] = useState<PlaceGroup | 'all'>('all');
+  const [highlightedBufferPlace, setHighlightedBufferPlace] = useState<BufferPlaceItem | null>(null);
+  const bufferAbortRef = useRef<AbortController | null>(null);
   const [inspectedPoint, setInspectedPoint] = useState<InspectedTerrainPoint | null>(null);
   const [inspectCardExpanded, setInspectCardExpanded] = useState(true);
   const [outsideNotice, setOutsideNotice] = useState<string | null>(null);
-  const [copiedCoordKind, setCopiedCoordKind] = useState<'dd' | 'dms' | null>(null);
-  const [measurePoints, setMeasurePoints] = useState<LngLat[]>([]);
+  const [copiedCoordKind, setCopiedCoordKind] = useState<'dd' | 'dms' | 'zone' | null>(null);
+  const [measureSession, setMeasureSession] = useState<{ mode: MeasureMode; points: LngLat[] }>({
+    mode: 'none',
+    points: []
+  });
+  const [hoverProfileSample, setHoverProfileSample] = useState<ElevationProfileSample | null>(null);
+  const [profileExtremes, setProfileExtremes] = useState<ElevationProfileExtremes | null>(null);
   const [batchPreview, setBatchPreview] = useState<{
     meta: BatchPreviewMeta;
     geojson: GeoJSON.FeatureCollection;
@@ -393,7 +539,6 @@ export const MainMap: React.FC = () => {
   const [showBatchProposalLayer, setShowBatchProposalLayer] = useState(true);
   const [showBatchSubmittedLayer, setShowBatchSubmittedLayer] = useState(true);
   const [batchPickedFeature, setBatchPickedFeature] = useState<{ name: string; maXa: string } | null>(null);
-  const [zoomLevel, setZoomLevel] = useState<number>(8.5);
   const [placeTileVersion, setPlaceTileVersion] = useState<number>(0);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [mergeTarget, setMergeTarget] = useState<SelectedPlaceFeature | null>(null);
@@ -411,7 +556,13 @@ export const MainMap: React.FC = () => {
     meta: { kind?: LineEditKind; mergeTargetId?: number; tenDoan2?: string };
   }[]>([]);
   const [reshapeParts, setReshapeParts] = useState<LngLat[][] | null>(null);
+  const [reshapeHistory, setReshapeHistory] = useState<LngLat[][][]>([]);
   const [reshapeChangeCount, setReshapeChangeCount] = useState<number>(0);
+  const reshapePartsRef = useRef<LngLat[][] | null>(null);
+  const reshapeDragSnapshotRef = useRef<LngLat[][] | null>(null);
+  useEffect(() => {
+    reshapePartsRef.current = reshapeParts;
+  }, [reshapeParts]);
   const [mapBounds, setMapBounds] = useState<[number, number, number, number] | null>(null);
   const [keepPart, setKeepPart] = useState<'A' | 'B'>('A');
   const [draftState, setDraftState] = useState<{
@@ -428,6 +579,8 @@ export const MainMap: React.FC = () => {
   const showHillshade = useAppStore((state) => state.showHillshade);
   const showContours = useAppStore((state) => state.showContours);
   const baseMapKind = useAppStore((state) => state.baseMapKind);
+  const streetProvider = useAppStore((state) => state.streetProvider);
+  const satelliteProvider = useAppStore((state) => state.satelliteProvider);
   const activeRasterLayer = useAppStore((state) => state.activeRasterLayer);
   const rasterOpacity = useAppStore((state) => state.rasterOpacity);
   const activeForestYear = useAppStore((state) => state.activeForestYear);
@@ -435,6 +588,16 @@ export const MainMap: React.FC = () => {
   const forestChangeFilter = useAppStore((state) => state.forestChangeFilter);
   const forestYearFrom = useAppStore((state) => state.forestYearFrom);
   const forestYearTo = useAppStore((state) => state.forestYearTo);
+  const setActiveRasterLayer = useAppStore((state) => state.setActiveRasterLayer);
+  const setForestCompareMode = useAppStore((state) => state.setForestCompareMode);
+  const setForestChangeFilter = useAppStore((state) => state.setForestChangeFilter);
+  const setForestYearRange = useAppStore((state) => state.setForestYearRange);
+  const showForestHotspots = useAppStore((state) => state.showForestHotspots);
+  const forestHotspotKind = useAppStore((state) => state.forestHotspotKind);
+  const forestHotspots = useAppStore((state) => state.forestHotspots);
+  const setForestHotspots = useAppStore((state) => state.setForestHotspots);
+  const focusHotspotTarget = useAppStore((state) => state.focusHotspotTarget);
+  const isSidebarCollapsed = useAppStore((state) => state.isSidebarCollapsed);
   const showCommuneBorders = useAppStore((state) => state.showCommuneBorders);
   const isPointInspectMode = useAppStore((state) => state.isPointInspectMode);
   const setIsPointInspectMode = useAppStore((state) => state.setIsPointInspectMode);
@@ -442,6 +605,7 @@ export const MainMap: React.FC = () => {
   const setIsPlaceEditMode = useAppStore((state) => state.setIsPlaceEditMode);
   const measureMode = useAppStore((state) => state.measureMode);
   const setMeasureMode = useAppStore((state) => state.setMeasureMode);
+  const measurePoints = measureSession.mode === measureMode ? measureSession.points : EMPTY_MEASURE_POINTS;
   const coordJumpTarget = useAppStore((state) => state.coordJumpTarget);
   const setCoordJumpTarget = useAppStore((state) => state.setCoordJumpTarget);
   const moduleMode = useAppStore((state) => state.moduleMode);
@@ -449,7 +613,16 @@ export const MainMap: React.FC = () => {
   const setBaseMapKind = useAppStore((state) => state.setBaseMapKind);
   const activePlaceGroups = useAppStore((state) => state.activePlaceGroups);
   const setActivePlaceGroups = useAppStore((state) => state.setActivePlaceGroups);
+  const refPlaceGroups = useAppStore((state) => state.refPlaceGroups);
+  const visiblePlaceGroups =
+    moduleMode === 'places'
+      ? activePlaceGroups
+      : moduleMode === 'forest'
+        ? refPlaceGroups
+        : EMPTY_PLACE_GROUPS;
   const fetchDataStatus = useAppStore((state) => state.fetchDataStatus);
+  const isProposalListOpen = useAppStore((state) => state.isProposalListOpen);
+  const setProposalListOpen = useAppStore((state) => state.setProposalListOpen);
   const showMyProposals = useAppStore((state) => state.showMyProposals);
   const setShowMyProposals = useAppStore((state) => state.setShowMyProposals);
   const proposals = useAppStore((state) => state.proposals);
@@ -494,6 +667,281 @@ export const MainMap: React.FC = () => {
 
   const visibleInspectedPoint = isPointInspectMode ? inspectedPoint : null;
   const visibleOutsideNotice = outsideNotice;
+  const isIsolatingZone = Boolean(visibleSelectedZone?.feature && isolateSelectedZone);
+
+  const lastHandledHotspotSeqRef = useRef<number>(0);
+
+  // Tự tải danh sách điểm nóng ở phân hệ Rừng để marker #1..#10 luôn đồng bộ
+  useEffect(() => {
+    if (activeRasterLayer !== 'forest') return;
+    const fromY = forestCompareMode === 'single'
+      ? (activeForestYear > 2017 ? activeForestYear - 1 : activeForestYear)
+      : comparePair.from;
+    const toY = forestCompareMode === 'single' ? activeForestYear : comparePair.to;
+    if (fromY >= toY) return;
+    const controller = new AbortController();
+    const qs = new URLSearchParams({
+      from: String(fromY),
+      to: String(toY),
+      kind: forestHotspotKind,
+      limit: '10'
+    });
+    if (selectedCommuneId) qs.set('ma_xa', selectedCommuneId);
+
+    fetch(apiUrl(`/api/forest/hotspots?${qs.toString()}`), { signal: controller.signal })
+      .then(async (res) => (res.ok ? ((await res.json()) as ForestHotspotsResponse) : null))
+      .then((payload) => {
+        if (payload && payload.ready) setForestHotspots(Array.isArray(payload.data) ? payload.data : []);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [
+    activeRasterLayer,
+    forestCompareMode,
+    activeForestYear,
+    comparePair.from,
+    comparePair.to,
+    forestHotspotKind,
+    selectedCommuneId,
+    setForestHotspots
+  ]);
+
+  const handleSelectHotspot = useCallback(async (hotspot: ForestHotspotItem) => {
+    setActiveRasterLayer('forest');
+    const nextMode: ForestCompareMode = forestCompareMode === 'single' ? 'pair' : forestCompareMode;
+    if (forestCompareMode === 'single') {
+      setForestCompareMode('pair');
+      setForestYearRange(hotspot.from, hotspot.to);
+    }
+    const nextFilter =
+      (hotspot.kind === 'loss' && forestChangeFilter === 'gain')
+      || (hotspot.kind === 'gain' && forestChangeFilter === 'loss')
+        ? 'all'
+        : forestChangeFilter;
+    if (nextFilter !== forestChangeFilter) {
+      setForestChangeFilter(nextFilter);
+    }
+    if (isPointInspectMode) {
+      setIsPointInspectMode(false);
+    }
+
+    const mapInstance = mapRef.current;
+    if (mapInstance) {
+      const currentZoom = mapInstance.getZoom();
+      mapInstance.flyTo({
+        center: [hotspot.lng, hotspot.lat],
+        zoom: Math.max(currentZoom, 13.5),
+        duration: 750
+      });
+    }
+
+    // Hiện ngay thông tin khoảnh biến động, sau đó bổ sung đường viền & tâm chuẩn từ /api/forest/inspect
+    setZoneCardExpanded(true);
+    setIsolateSelectedZone(true);
+    setHighlightedBufferPlace(null);
+    setSelectedZone({
+      lng: hotspot.lng,
+      lat: hotspot.lat,
+      kind: hotspot.kind,
+      areaHa: hotspot.area_ha,
+      pixelCount: 0,
+      from: hotspot.from,
+      to: hotspot.to,
+      mode: nextMode,
+      filter: nextFilter,
+      commune: { ma_xa: hotspot.ma_xa, ten_xa: hotspot.ten_xa },
+      terrain: {
+        steep_ha: 0,
+        steep_pct: hotspot.steep_pct,
+        high_elev_ha: 0,
+        high_elev_pct: hotspot.high_elev_pct,
+        very_high_ha: 0,
+        dominant_elev_band: hotspot.dominant_elev_band,
+        dominant_slope_band: hotspot.dominant_slope_band,
+        max_slope_band: null
+      },
+      feature: null
+    });
+
+    inspectAbortRef.current?.abort();
+    const controller = new AbortController();
+    inspectAbortRef.current = controller;
+    try {
+      const res = await fetch(
+        apiUrl(`/api/forest/inspect?lng=${hotspot.lng.toFixed(6)}&lat=${hotspot.lat.toFixed(6)}&from=${hotspot.from}&to=${hotspot.to}&show=${nextFilter}`),
+        { signal: controller.signal }
+      );
+      if (!res.ok || controller.signal.aborted) return;
+      const payload = (await res.json()) as {
+        found?: boolean;
+        kind?: 'loss' | 'gain';
+        center?: { lng: number; lat: number };
+        area_ha?: number;
+        pixel_count?: number;
+        commune?: { ma_xa: string; ten_xa: string } | null;
+        terrain?: ForestPatchTerrainInfo | null;
+        feature?: GeoJSON.Feature | null;
+      };
+      if (payload.found && payload.kind && typeof payload.area_ha === 'number' && !controller.signal.aborted) {
+        setSelectedZone({
+          lng: payload.center?.lng ?? hotspot.lng,
+          lat: payload.center?.lat ?? hotspot.lat,
+          kind: payload.kind,
+          areaHa: payload.area_ha,
+          pixelCount: payload.pixel_count || 0,
+          from: hotspot.from,
+          to: hotspot.to,
+          mode: nextMode,
+          filter: nextFilter,
+          commune: payload.commune || { ma_xa: hotspot.ma_xa, ten_xa: hotspot.ten_xa },
+          terrain: payload.terrain || null,
+          feature: payload.feature || null
+        });
+      }
+    } catch {
+      // Giữ thẻ fallback từ dữ liệu điểm nóng
+    }
+  }, [
+    forestCompareMode,
+    forestChangeFilter,
+    isPointInspectMode,
+    setActiveRasterLayer,
+    setForestCompareMode,
+    setForestYearRange,
+    setForestChangeFilter,
+    setIsPointInspectMode
+  ]);
+
+  useEffect(() => {
+    if (!focusHotspotTarget || focusHotspotTarget.seq === lastHandledHotspotSeqRef.current) return;
+    lastHandledHotspotSeqRef.current = focusHotspotTarget.seq;
+    void handleSelectHotspot(focusHotspotTarget.hotspot);
+  }, [focusHotspotTarget, handleSelectHotspot]);
+
+  // Quét địa danh nằm trong vòng đệm tròn 0–10 km lấy tâm khoảnh rừng làm trung tâm (debounce 250 ms)
+  const selectedZoneLng = visibleSelectedZone?.lng ?? null;
+  const selectedZoneLat = visibleSelectedZone?.lat ?? null;
+  const bufferReqKey =
+    selectedZoneLng !== null && selectedZoneLat !== null && bufferRadiusKm > 0
+      ? `${selectedZoneLng.toFixed(6)}:${selectedZoneLat.toFixed(6)}:${Math.round(bufferRadiusKm * 1000)}`
+      : '';
+  const bufferResult = bufferReqKey && bufferState.key === bufferReqKey ? bufferState.result : null;
+  const bufferLoading = Boolean(bufferReqKey && bufferState.key !== bufferReqKey);
+
+  useEffect(() => {
+    bufferAbortRef.current?.abort();
+    if (!bufferReqKey || selectedZoneLng === null || selectedZoneLat === null || bufferRadiusKm <= 0) {
+      return;
+    }
+
+    const controller = new AbortController();
+    bufferAbortRef.current = controller;
+    const radiusM = Math.round(bufferRadiusKm * 1000);
+    const timer = setTimeout(() => {
+      fetch(
+        apiUrl(`/api/forest/buffer-places?lng=${selectedZoneLng.toFixed(6)}&lat=${selectedZoneLat.toFixed(6)}&radius_m=${radiusM}`),
+        { signal: controller.signal }
+      )
+        .then(async (res) => {
+          if (!res.ok) return null;
+          return (await res.json()) as ForestBufferPlacesResponse;
+        })
+        .then((payload) => {
+          if (controller.signal.aborted) return;
+          setBufferState({
+            key: bufferReqKey,
+            result: payload && payload.ready ? payload : null
+          });
+        })
+        .catch((err) => {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          if (!controller.signal.aborted) {
+            setBufferState({ key: bufferReqKey, result: null });
+          }
+        });
+    }, 250);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [bufferReqKey, selectedZoneLng, selectedZoneLat, bufferRadiusKm]);
+
+  const bufferCircleGeoJson = useMemo<GeoJSON.FeatureCollection | null>(() => {
+    if (!visibleSelectedZone || bufferRadiusKm <= 0) return null;
+    const circle = buildGeodesicCircle(visibleSelectedZone.lng, visibleSelectedZone.lat, bufferRadiusKm);
+    const centerPt: GeoJSON.Feature<GeoJSON.Point> = {
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'Point',
+        coordinates: [visibleSelectedZone.lng, visibleSelectedZone.lat]
+      }
+    };
+    return {
+      type: 'FeatureCollection',
+      features: [circle, centerPt]
+    };
+  }, [visibleSelectedZone, bufferRadiusKm]);
+
+  const bufferItems = useMemo(() => {
+    if (!bufferResult || !bufferResult.groups) return [];
+    const list: BufferPlaceItem[] = [];
+    for (const grp of BUFFER_GROUP_ORDER) {
+      if (activeBufferGroup !== 'all' && activeBufferGroup !== grp) continue;
+      const bucket = bufferResult.groups[grp];
+      if (bucket && Array.isArray(bucket.items)) {
+        list.push(...bucket.items);
+      }
+    }
+    return list.sort((a, b) => a.distance_m - b.distance_m || a.name.localeCompare(b.name, 'vi'));
+  }, [bufferResult, activeBufferGroup]);
+
+  const highlightedBufferGeoJson = useMemo<GeoJSON.FeatureCollection | null>(() => {
+    if (!visibleSelectedZone || bufferRadiusKm <= 0 || !highlightedBufferPlace?.geometry) return null;
+    return {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: { name: highlightedBufferPlace.name },
+          geometry: highlightedBufferPlace.geometry
+        }
+      ]
+    };
+  }, [visibleSelectedZone, bufferRadiusKm, highlightedBufferPlace]);
+
+  const handleFitBufferCircle = useCallback(() => {
+    if (!visibleSelectedZone || bufferRadiusKm <= 0 || !mapRef.current) return;
+    const circle = buildGeodesicCircle(visibleSelectedZone.lng, visibleSelectedZone.lat, bufferRadiusKm, 32);
+    const ring = circle.geometry.coordinates[0];
+    let minLng = Infinity;
+    let maxLng = -Infinity;
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    for (const [x, y] of ring) {
+      if (x < minLng) minLng = x;
+      if (x > maxLng) maxLng = x;
+      if (y < minLat) minLat = y;
+      if (y > maxLat) maxLat = y;
+    }
+    const containerW = mapRef.current.getContainer()?.clientWidth || 1024;
+    mapRef.current.fitBounds(
+      [[minLng, minLat], [maxLng, maxLat]],
+      {
+        padding: {
+          left: containerW >= 820 ? 330 : 50,
+          top: 60,
+          right: 60,
+          bottom: 60
+        },
+        duration: 550
+      }
+    );
+  }, [visibleSelectedZone, bufferRadiusKm]);
+
+  const showHotspotMarkers =
+    activeRasterLayer === 'forest' && showForestHotspots && forestHotspots.length > 0;
 
   const selectedPlaceTarget = useMemo(() => {
     if (moduleMode === 'places' && selectedPlaceFeature) {
@@ -658,8 +1106,8 @@ export const MainMap: React.FC = () => {
           properties: { kind: 'cut' }
         });
       }
-    } else if (proposalMode === 'extend_line' && draftLine.length > 0 && activeBaseGeometry) {
-      const ext = extendLineFromEnd(activeBaseGeometry, draftLine);
+    } else if (proposalMode === 'extend_line' && activeBaseGeometry) {
+      const ext = draftLine.length > 0 ? extendLineFromEnd(activeBaseGeometry, draftLine) : null;
       if (ext) {
         features.push({
           type: 'Feature',
@@ -667,6 +1115,43 @@ export const MainMap: React.FC = () => {
           properties: { kind: 'extend' }
         });
       }
+      // Hiển thị các đỉnh hiện có của tuyến gốc và làm nổi bật 2 đầu mút có thể nối đỉnh
+      const baseParts = extractLineParts(activeBaseGeometry);
+      let mainIdx = 0;
+      let maxLen = -1;
+      baseParts.forEach((part, idx) => {
+        let len = 0;
+        for (let i = 0; i < part.length - 1; i++) len += distanceMeters(part[i], part[i + 1]);
+        if (len > maxLen) {
+          maxLen = len;
+          mainIdx = idx;
+        }
+      });
+      const endpointFeatures: GeoJSON.Feature[] = [];
+      baseParts.forEach((part, pIdx) => {
+        const lastIdx = part.length - 1;
+        part.forEach((pt, vIdx) => {
+          const isMainEndpoint = pIdx === mainIdx && (vIdx === 0 || vIdx === lastIdx);
+          if (isMainEndpoint) {
+            const isActiveEnd =
+              ext !== null
+              && ((ext.attachedEnd === 'start' && vIdx === 0)
+                || (ext.attachedEnd === 'end' && vIdx === lastIdx));
+            endpointFeatures.push({
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: pt },
+              properties: { kind: isActiveEnd ? 'endpoint_active' : 'endpoint' }
+            });
+          } else {
+            features.push({
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: pt },
+              properties: { kind: 'base_vertex' }
+            });
+          }
+        });
+      });
+      features.push(...endpointFeatures);
       for (const pt of draftLine) {
         features.push({
           type: 'Feature',
@@ -833,7 +1318,7 @@ export const MainMap: React.FC = () => {
     if (measureMode === 'none') return null;
     const features: GeoJSON.Feature[] = [];
 
-    if (measureMode === 'distance') {
+    if (measureMode === 'distance' || measureMode === 'profile') {
       if (measurePoints.length >= 2) {
         features.push({
           type: 'Feature',
@@ -841,22 +1326,67 @@ export const MainMap: React.FC = () => {
           properties: { kind: 'measure_line' }
         });
         const totalM = measureLineMeters({ type: 'LineString', coordinates: measurePoints });
-        const lastPt = measurePoints[measurePoints.length - 1];
-        const labelText = totalM >= 1000
-          ? `${(totalM / 1000).toLocaleString('vi-VN', { maximumFractionDigits: 2 })} km`
-          : `${Math.round(totalM).toLocaleString('vi-VN')} m`;
-        features.push({
-          type: 'Feature',
-          geometry: { type: 'Point', coordinates: lastPt },
-          properties: { kind: 'measure_label', label: labelText }
-        });
+        if (measureMode === 'distance') {
+          const lastPt = measurePoints[measurePoints.length - 1];
+          const labelText = totalM >= 1000
+            ? `${(totalM / 1000).toLocaleString('vi-VN', { maximumFractionDigits: 2 })} km`
+            : `${Math.round(totalM).toLocaleString('vi-VN')} m`;
+          features.push({
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: lastPt },
+            properties: { kind: 'measure_label', label: labelText }
+          });
+        }
       }
-      for (const pt of measurePoints) {
-        features.push({
-          type: 'Feature',
-          geometry: { type: 'Point', coordinates: pt },
-          properties: { kind: 'measure_vertex' }
+      if (measureMode === 'distance') {
+        for (const pt of measurePoints) {
+          features.push({
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: pt },
+            properties: { kind: 'measure_vertex' }
+          });
+        }
+      } else if (measureMode === 'profile') {
+        measurePoints.forEach((pt, idx) => {
+          let n = idx;
+          let label = '';
+          do {
+            label = String.fromCharCode(65 + (n % 26)) + label;
+            n = Math.floor(n / 26) - 1;
+          } while (n >= 0);
+          features.push({
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: pt },
+            properties: { kind: 'profile_vertex', label }
+          });
         });
+
+        const nearAnyVertex = (lng: number, lat: number) =>
+          measurePoints.some((p) => distanceMeters(p, [lng, lat]) < 80);
+
+        const pushExtreme = (
+          pt: { lng: number; lat: number; elevation_m: number | null; slope_deg: number | null } | null | undefined,
+          color: string,
+          label: string
+        ) => {
+          if (!pt) return;
+          const nearVertex = nearAnyVertex(pt.lng, pt.lat);
+          features.push({
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: [pt.lng, pt.lat] },
+            properties: { kind: 'profile_extreme', color, label, nearVertex }
+          });
+        };
+
+        if (profileExtremes?.max && profileExtremes.max.elevation_m !== null) {
+          pushExtreme(profileExtremes.max, '#dc2626', `▲ Cao ${Math.round(profileExtremes.max.elevation_m).toLocaleString('vi-VN')} m`);
+        }
+        if (profileExtremes?.min && profileExtremes.min.elevation_m !== null) {
+          pushExtreme(profileExtremes.min, '#059669', `▼ Thấp ${Math.round(profileExtremes.min.elevation_m).toLocaleString('vi-VN')} m`);
+        }
+        if (profileExtremes?.steepest && profileExtremes.steepest.slope_deg !== null) {
+          pushExtreme(profileExtremes.steepest, '#7c3aed', `◿ Dốc ${profileExtremes.steepest.slope_deg.toLocaleString('vi-VN')}°`);
+        }
       }
     } else if (measureMode === 'area') {
       if (measurePoints.length >= 3) {
@@ -905,7 +1435,31 @@ export const MainMap: React.FC = () => {
 
     if (features.length === 0) return null;
     return { type: 'FeatureCollection' as const, features };
-  }, [measureMode, measurePoints]);
+  }, [measureMode, measurePoints, profileExtremes]);
+
+  const profileHoverGeoJson = useMemo(() => {
+    if (measureMode !== 'profile' || !hoverProfileSample) return null;
+    const parts: string[] = [];
+    if (hoverProfileSample.elevation_m !== null) {
+      parts.push(`${hoverProfileSample.elevation_m.toLocaleString('vi-VN')} m`);
+    }
+    if (hoverProfileSample.slope_deg !== null) {
+      parts.push(`${hoverProfileSample.slope_deg.toLocaleString('vi-VN')}°`);
+    }
+    if (hoverProfileSample.commune_name) {
+      parts.push(hoverProfileSample.commune_name);
+    }
+    return {
+      type: 'FeatureCollection' as const,
+      features: [
+        {
+          type: 'Feature' as const,
+          geometry: { type: 'Point' as const, coordinates: [hoverProfileSample.lng, hoverProfileSample.lat] },
+          properties: { label: parts.join(' · ') }
+        }
+      ]
+    };
+  }, [measureMode, hoverProfileSample]);
 
   const showTemporaryNotice = useCallback((message: string) => {
     setOutsideNotice(message);
@@ -1161,29 +1715,31 @@ export const MainMap: React.FC = () => {
     };
   }, [mapLoaded]);
 
-  // Đồng bộ nguyên tử 1 nguồn DEM dùng chung cho cả 3D Terrain và Hillshade để tránh tải trùng tile
-  // và race condition trong maplibre-gl 3.6.2 (luôn gọi setTerrain(null) trước khi xóa 'terrain-dem').
+  // Tách riêng nguồn 'terrain-dem' cho 3D Terrain và 'terrain-hillshade-src' cho Hillshade để tránh
+  // xung đột tileSize/demTexture trong maplibre-gl 3.6.2 (luôn gọi setTerrain(null) trước khi xóa 'terrain-dem').
   useEffect(() => {
     const map = mapRef.current?.getMap();
     if (!map || !mapLoaded) return;
 
     const wasTerrain3D = prevTerrain3DRef.current;
     prevTerrain3DRef.current = isTerrain3D;
-    const needDem = isTerrain3D || showHillshade;
-
-    if (needDem && !map.getSource('terrain-dem')) {
-      map.addSource('terrain-dem', {
-        type: 'raster-dem',
-        tiles: [absApiUrl('/tiles/terrain/{z}/{x}/{y}.png?v=3')],
-        encoding: 'mapbox',
-        tileSize: 256,
-        minzoom: 7,
-        maxzoom: 14,
-        bounds: RASTER_BOUNDS
-      });
-    }
 
     if (isTerrain3D) {
+      if (!map.getSource('terrain-dem')) {
+        map.addSource('terrain-dem', {
+          type: 'raster-dem',
+          tiles: [absApiUrl('/tiles/terrain/{z}/{x}/{y}.png?v=3')],
+          encoding: 'mapbox',
+          tileSize: 256,
+          minzoom: 7,
+          maxzoom: 14,
+          bounds: RASTER_BOUNDS
+        });
+      }
+      // Tắt bám cao độ tâm camera để tránh recalculateZoomAndCenter() gây nhảy/giật khi dừng zoom 3D hoặc flyTo
+      if (typeof map.setCenterClampedToGround === 'function' && map.getCenterClampedToGround()) {
+        map.setCenterClampedToGround(false);
+      }
       // Dừng animation 2D đang chạy trước khi bật terrain để _prepareElevation luôn được gọi
       if (!map.getTerrain()) {
         map.stop();
@@ -1203,6 +1759,9 @@ export const MainMap: React.FC = () => {
       if (map.getTerrain()) {
         map.setTerrain(null);
       }
+      if (map.getSource('terrain-dem')) {
+        map.removeSource('terrain-dem');
+      }
       if (wasTerrain3D) {
         map.easeTo({
           pitch: 0,
@@ -1211,55 +1770,93 @@ export const MainMap: React.FC = () => {
         });
       }
     }
+  }, [mapLoaded, isTerrain3D, terrainExaggeration]);
+
+  useEffect(() => {
+    const map = mapRef.current?.getMap();
+    if (!map || !mapLoaded) return;
 
     if (showHillshade) {
-      if (!map.getLayer('terrain-hillshade') && map.getSource('terrain-dem')) {
+      if (!map.getSource('terrain-hillshade-src')) {
+        map.addSource('terrain-hillshade-src', {
+          type: 'raster-dem',
+          tiles: [absApiUrl('/tiles/terrain/{z}/{x}/{y}.png?v=3')],
+          encoding: 'mapbox',
+          tileSize: 256,
+          minzoom: 7,
+          maxzoom: 14,
+          bounds: RASTER_BOUNDS
+        });
+      }
+      if (!map.getLayer('terrain-hillshade')) {
         map.addLayer(
           {
             id: 'terrain-hillshade',
             type: 'hillshade',
-            source: 'terrain-dem',
+            source: 'terrain-hillshade-src',
             paint: {
               'hillshade-exaggeration': 0.55,
               'hillshade-shadow-color': '#1e293b',
               'hillshade-highlight-color': '#fefce8',
-              'hillshade-accent-color': '#0f766e'
+              'hillshade-accent-color': '#059669'
             }
           },
           map.getLayer('hillshade-top-anchor') ? 'hillshade-top-anchor' : undefined
         );
       }
-    } else if (map.getLayer('terrain-hillshade')) {
-      map.removeLayer('terrain-hillshade');
-    }
-
-    if (!needDem) {
-      if (map.getTerrain()) {
-        map.setTerrain(null);
-      }
+    } else {
       if (map.getLayer('terrain-hillshade')) {
         map.removeLayer('terrain-hillshade');
       }
-      if (map.getSource('terrain-dem')) {
-        map.removeSource('terrain-dem');
+      if (map.getSource('terrain-hillshade-src')) {
+        map.removeSource('terrain-hillshade-src');
       }
     }
-  }, [mapLoaded, isTerrain3D, showHillshade, terrainExaggeration]);
+  }, [mapLoaded, showHillshade]);
 
-  // Chuyển nền Đường phố / Vệ tinh / Map4D không làm mất trạng thái 3D
+  // Chuyển nền Bản đồ (Google / ArcGIS Topo / OSM) / Vệ tinh (Google / ArcGIS) / Map4D không làm mất trạng thái 3D
   useEffect(() => {
     const map = mapRef.current?.getMap();
     if (!map || !mapLoaded) return;
     if (map.getLayer('base-tiles-layer')) {
-      map.setLayoutProperty('base-tiles-layer', 'visibility', baseMapKind === 'street' ? 'visible' : 'none');
+      map.setLayoutProperty(
+        'base-tiles-layer',
+        'visibility',
+        baseMapKind === 'street' && streetProvider === 'google' ? 'visible' : 'none'
+      );
+    }
+    if (map.getLayer('base-arcgis-tiles-layer')) {
+      map.setLayoutProperty(
+        'base-arcgis-tiles-layer',
+        'visibility',
+        baseMapKind === 'street' && streetProvider === 'arcgis' ? 'visible' : 'none'
+      );
+    }
+    if (map.getLayer('base-osm-tiles-layer')) {
+      map.setLayoutProperty(
+        'base-osm-tiles-layer',
+        'visibility',
+        baseMapKind === 'street' && streetProvider === 'osm' ? 'visible' : 'none'
+      );
     }
     if (map.getLayer('satellite-tiles-layer')) {
-      map.setLayoutProperty('satellite-tiles-layer', 'visibility', baseMapKind === 'satellite' ? 'visible' : 'none');
+      map.setLayoutProperty(
+        'satellite-tiles-layer',
+        'visibility',
+        baseMapKind === 'satellite' && satelliteProvider === 'google' ? 'visible' : 'none'
+      );
+    }
+    if (map.getLayer('satellite-arcgis-tiles-layer')) {
+      map.setLayoutProperty(
+        'satellite-arcgis-tiles-layer',
+        'visibility',
+        baseMapKind === 'satellite' && satelliteProvider === 'arcgis' ? 'visible' : 'none'
+      );
     }
     if (map.getLayer('map4d-tiles-layer')) {
       map.setLayoutProperty('map4d-tiles-layer', 'visibility', baseMapKind === 'map4d' ? 'visible' : 'none');
     }
-  }, [mapLoaded, baseMapKind]);
+  }, [mapLoaded, baseMapKind, streetProvider, satelliteProvider]);
 
   // Bay tới vị trí địa danh được chọn từ thanh tìm kiếm CSDL
   useEffect(() => {
@@ -1315,7 +1912,7 @@ export const MainMap: React.FC = () => {
       padding: 40,
       duration: 600,
       pitch: isTerrain3D ? 52 : 0,
-      bearing: isTerrain3D ? -15 : 0
+      bearing: 0
     });
   }, [isTerrain3D]);
 
@@ -1418,7 +2015,7 @@ export const MainMap: React.FC = () => {
     map.getCanvas().style.cursor = '';
   }, []);
 
-  const handleCopyCoord = useCallback(async (text: string, kind: 'dd' | 'dms') => {
+  const handleCopyCoord = useCallback(async (text: string, kind: 'dd' | 'dms' | 'zone') => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedCoordKind(kind);
@@ -1452,7 +2049,26 @@ export const MainMap: React.FC = () => {
   }, [moduleMode, isPlaceEditMode, isPointInspectMode, proposalMode, isRelocating, activePlaceGroups, showCommuneBorders]);
 
   const clearMeasureState = useCallback(() => {
-    setMeasurePoints([]);
+    setMeasureSession({ mode: 'none', points: [] });
+    setHoverProfileSample(null);
+    setProfileExtremes(null);
+  }, []);
+
+  const handleMeasureUndo = useCallback(() => {
+    setMeasureSession((prev) => ({
+      mode: measureMode,
+      points: prev.mode === measureMode ? prev.points.slice(0, -1) : []
+    }));
+  }, [measureMode]);
+
+  const handleSelectProfileSample = useCallback((sample: ElevationProfileSample) => {
+    const map = mapRef.current?.getMap();
+    if (!map) return;
+    map.flyTo({
+      center: [sample.lng, sample.lat],
+      zoom: Math.max(map.getZoom(), 15),
+      duration: 600
+    });
   }, []);
 
   const handleSelectMeasureMode = useCallback(
@@ -1467,9 +2083,12 @@ export const MainMap: React.FC = () => {
     async (event: MapLayerMouseEvent) => {
       const mapInstance = mapRef.current?.getMap();
 
-      if (measureMode === 'distance' || measureMode === 'area') {
+      if (measureMode !== 'none') {
         const pt: LngLat = [Number(event.lngLat.lng.toFixed(6)), Number(event.lngLat.lat.toFixed(6))];
-        setMeasurePoints((prev) => [...prev, pt]);
+        setMeasureSession((prev) => ({
+          mode: measureMode,
+          points: prev.mode === measureMode ? [...prev.points, pt] : [pt]
+        }));
         return;
       }
 
@@ -1485,7 +2104,7 @@ export const MainMap: React.FC = () => {
       const findPlaceHit = () =>
         moduleMode === 'places' ? findExactPlaceAtPoint(mapInstance, event.point, activePlaceGroups) : null;
 
-      // Chế độ vẽ/chấm đề xuất địa danh mới, cắt tuyến, nối dài hoặc chọn tuyến gộp
+      // Chế độ vẽ/chấm đề xuất địa danh mới, cắt tuyến, nối đỉnh hoặc chọn tuyến gộp
       if (
         moduleMode === 'places'
         && isPlaceEditMode
@@ -1654,6 +2273,9 @@ export const MainMap: React.FC = () => {
 
           setOutsideNotice(null);
           setInspectCardExpanded(true);
+          if (typeof window !== 'undefined' && window.innerHeight < 900) {
+            useAppStore.getState().setLayersPanelOpen(false);
+          }
           setInspectedPoint({
             lng,
             lat,
@@ -1688,14 +2310,20 @@ export const MainMap: React.FC = () => {
             const payload = (await res.json()) as {
               found?: boolean;
               kind?: 'loss' | 'gain';
+              center?: { lng: number; lat: number };
               area_ha?: number;
               pixel_count?: number;
+              commune?: { ma_xa: string; ten_xa: string } | null;
+              terrain?: ForestPatchTerrainInfo | null;
               feature?: GeoJSON.Feature | null;
             };
             if (payload.found && payload.kind && typeof payload.area_ha === 'number') {
+              setZoneCardExpanded(true);
+              setIsolateSelectedZone(true);
+              setHighlightedBufferPlace(null);
               setSelectedZone({
-                lng,
-                lat,
+                lng: payload.center?.lng ?? lng,
+                lat: payload.center?.lat ?? lat,
                 kind: payload.kind,
                 areaHa: payload.area_ha,
                 pixelCount: payload.pixel_count || 0,
@@ -1703,6 +2331,8 @@ export const MainMap: React.FC = () => {
                 to: comparePair.to,
                 mode: forestCompareMode,
                 filter: forestChangeFilter,
+                commune: payload.commune || null,
+                terrain: payload.terrain || null,
                 feature: payload.feature || null
               });
               return;
@@ -1712,6 +2342,9 @@ export const MainMap: React.FC = () => {
           if (error instanceof DOMException && error.name === 'AbortError') return;
         }
         setSelectedZone(null);
+        setBufferRadiusKm(0);
+        setBufferState({ key: '', result: null });
+        setHighlightedBufferPlace(null);
       }
 
       // Chỉ chọn đối tượng địa danh khi bật "Chỉnh sửa địa danh" (tắt tra cứu điểm & tắt chỉnh sửa -> chỉ chọn xã)
@@ -1812,7 +2445,9 @@ export const MainMap: React.FC = () => {
   const resetEditToolState = useCallback(() => {
     setLineEditKind(null);
     setMergeTarget(null);
+    reshapeDragSnapshotRef.current = null;
     setReshapeParts(null);
+    setReshapeHistory([]);
     setReshapeChangeCount(0);
     setDraftState({ mode: 'none', point: null, line: [], relocating: false });
   }, []);
@@ -1832,6 +2467,8 @@ export const MainMap: React.FC = () => {
       setLineEditKind(nextKind);
       setMergeTarget(null);
       setDraftState({ mode: 'none', point: null, line: [], relocating: false });
+      reshapeDragSnapshotRef.current = null;
+      setReshapeHistory([]);
       if (nextKind === 'cat_bo' || nextKind === 'tach') {
         setProposalMode('cut_line');
         setReshapeParts(null);
@@ -1881,10 +2518,14 @@ export const MainMap: React.FC = () => {
 
   const removeReshapeVertex = useCallback(
     (pIdx: number, vIdx: number) => {
-      if (reshapeParts && reshapeParts[pIdx] && reshapeParts[pIdx].length <= 2) {
+      const current = reshapePartsRef.current;
+      if (current && current[pIdx] && current[pIdx].length <= 2) {
         showTemporaryNotice('Mỗi đoạn tuyến phải giữ tối thiểu 2 đỉnh.');
         return;
       }
+      if (!current || !current[pIdx]) return;
+      reshapeDragSnapshotRef.current = null;
+      setReshapeHistory((prev) => [...prev, current]);
       setReshapeParts((prev) => {
         if (!prev || !prev[pIdx] || prev[pIdx].length <= 2) return prev;
         return prev.map((part, idx) =>
@@ -1893,10 +2534,15 @@ export const MainMap: React.FC = () => {
       });
       setReshapeChangeCount((c) => c + 1);
     },
-    [reshapeParts, showTemporaryNotice]
+    [showTemporaryNotice]
   );
 
   const handleInsertReshapeMidpoint = useCallback((pIdx: number, vIdx: number, pt: LngLat) => {
+    const snap = reshapePartsRef.current;
+    if (snap && snap[pIdx]) {
+      reshapeDragSnapshotRef.current = null;
+      setReshapeHistory((prev) => [...prev, snap]);
+    }
     setReshapeParts((prev) => {
       if (!prev || !prev[pIdx]) return prev;
       return prev.map((part, idx) =>
@@ -1907,6 +2553,9 @@ export const MainMap: React.FC = () => {
   }, []);
 
   const handleMoveReshapeVertex = useCallback((pIdx: number, vIdx: number, pt: LngLat, commit: boolean) => {
+    if (!reshapeDragSnapshotRef.current && reshapePartsRef.current) {
+      reshapeDragSnapshotRef.current = reshapePartsRef.current;
+    }
     setReshapeParts((prev) => {
       if (!prev || !prev[pIdx]) return prev;
       return prev.map((part, idx) =>
@@ -1914,101 +2563,337 @@ export const MainMap: React.FC = () => {
       );
     });
     if (commit) {
+      const snap = reshapeDragSnapshotRef.current ?? reshapePartsRef.current;
+      reshapeDragSnapshotRef.current = null;
+      if (snap) {
+        setReshapeHistory((prev) => [...prev, snap]);
+      }
       setReshapeChangeCount((c) => c + 1);
     }
   }, []);
 
-  const lastSyncedZoomRef = useRef<number>(8.5);
+  const handleUndoReshapeStep = useCallback(() => {
+    reshapeDragSnapshotRef.current = null;
+    if (reshapeHistory.length === 0) return;
+    const lastSnapshot = reshapeHistory[reshapeHistory.length - 1];
+    setReshapeParts(lastSnapshot);
+    setReshapeHistory((prev) => prev.slice(0, -1));
+    setReshapeChangeCount((c) => Math.max(0, c - 1));
+  }, [reshapeHistory]);
+
+  const handleResetRelocate = useCallback(() => {
+    setDraftState({ mode: activeDraftKey, point: null, line: [], relocating: true });
+  }, [activeDraftKey]);
+
+  const handleResetReshape = useCallback(() => {
+    reshapeDragSnapshotRef.current = null;
+    setReshapeParts(extractLineParts(activeBaseGeometry));
+    setReshapeHistory([]);
+    setReshapeChangeCount(0);
+  }, [activeBaseGeometry]);
+
+  const handleUndoGeometryStep = useCallback(() => {
+    setGeometryHistory((prev) => prev.slice(0, -1));
+  }, []);
+
+  const handleResetGeometry = useCallback(() => {
+    setGeometryHistory([]);
+    setBaseLineMeta({});
+    setTenDoan2('');
+    resetEditToolState();
+    setProposalMode('none');
+  }, [resetEditToolState, setProposalMode]);
+
+  const handleUndoDraftVertex = useCallback(() => {
+    setDraftState((prev) => ({
+      mode: activeDraftKey,
+      point: null,
+      line: prev.mode === activeDraftKey ? prev.line.slice(0, -1) : [],
+      relocating: false
+    }));
+  }, [activeDraftKey]);
+
+  const handleClearToolDraft = useCallback(() => {
+    setDraftState({ mode: activeDraftKey, point: null, line: [], relocating: false });
+  }, [activeDraftKey]);
+
+  const handleClearMergeTarget = useCallback(() => {
+    setMergeTarget(null);
+  }, []);
+
+  const noop = useCallback(() => {}, []);
+
+  const ribbonAction = useMemo(() => {
+    if (measureMode !== 'none') {
+      const hasPoints = measurePoints.length > 0;
+      return {
+        canUndo: hasPoints,
+        canClear: hasPoints,
+        undoTitle: 'Hoàn tác điểm đo vừa chấm',
+        clearTitle: 'Xóa kết quả đo',
+        onUndo: handleMeasureUndo,
+        onClear: clearMeasureState
+      };
+    }
+
+    if (moduleMode === 'places' && isPlaceEditMode && ROLE_META[userRole].canEdit) {
+      if (proposalMode === 'add_point') {
+        const hasPt = draftPoint !== null;
+        return {
+          canUndo: hasPt,
+          canClear: hasPt,
+          undoTitle: 'Hoàn tác điểm vừa chấm',
+          clearTitle: 'Xóa điểm vừa chấm',
+          onUndo: handleClearToolDraft,
+          onClear: handleClearToolDraft
+        };
+      }
+      if (proposalMode === 'add_line') {
+        const hasVertices = draftLine.length > 0;
+        return {
+          canUndo: hasVertices,
+          canClear: hasVertices,
+          undoTitle: 'Hoàn tác đỉnh vừa vẽ',
+          clearTitle: 'Xóa nét vẽ tuyến',
+          onUndo: handleUndoDraftVertex,
+          onClear: handleClearToolDraft
+        };
+      }
+      if (targetGeomKind === 'point' && isRelocating) {
+        const hasPt = draftPoint !== null;
+        return {
+          canUndo: hasPt,
+          canClear: hasPt,
+          undoTitle: 'Hoàn tác vị trí vừa dời',
+          clearTitle: 'Đặt lại vị trí điểm ban đầu',
+          onUndo: handleResetRelocate,
+          onClear: handleResetRelocate
+        };
+      }
+      if (targetGeomKind === 'line' && lineEditKind === 'nan_chinh') {
+        return {
+          canUndo: reshapeHistory.length > 0,
+          canClear: reshapeChangeCount > 0,
+          undoTitle: 'Hoàn tác thao tác nắn đỉnh vừa rồi',
+          clearTitle: 'Đặt lại toàn bộ thao tác nắn đỉnh',
+          onUndo: handleUndoReshapeStep,
+          onClear: handleResetReshape
+        };
+      }
+      if (targetGeomKind === 'line' && lineEditKind === 'noi_dai') {
+        const hasVertices = draftLine.length > 0;
+        return {
+          canUndo: hasVertices,
+          canClear: hasVertices,
+          undoTitle: 'Hoàn tác đỉnh nối vừa chấm',
+          clearTitle: 'Xóa nét nối để vẽ lại',
+          onUndo: handleUndoDraftVertex,
+          onClear: handleClearToolDraft
+        };
+      }
+      if (targetGeomKind === 'line' && (lineEditKind === 'cat_bo' || lineEditKind === 'tach')) {
+        const hasPt = draftPoint !== null;
+        return {
+          canUndo: hasPt,
+          canClear: hasPt,
+          undoTitle: 'Bỏ điểm cắt vừa chọn',
+          clearTitle: 'Xóa điểm cắt để chọn lại',
+          onUndo: handleClearToolDraft,
+          onClear: handleClearToolDraft
+        };
+      }
+      if (targetGeomKind === 'line' && lineEditKind === 'gop') {
+        const hasMerge = mergeTarget !== null;
+        return {
+          canUndo: hasMerge,
+          canClear: hasMerge,
+          undoTitle: 'Bỏ tuyến gộp vừa chọn',
+          clearTitle: 'Xóa tuyến gộp để chọn lại',
+          onUndo: handleClearMergeTarget,
+          onClear: handleClearMergeTarget
+        };
+      }
+      if (targetGeomKind === 'line' && lineEditKind === null && geometryHistory.length > 0) {
+        return {
+          canUndo: true,
+          canClear: true,
+          undoTitle: `Hoàn tác bước sửa hình học (còn ${geometryHistory.length} bước)`,
+          clearTitle: 'Khôi phục tuyến về hình học gốc',
+          onUndo: handleUndoGeometryStep,
+          onClear: handleResetGeometry
+        };
+      }
+    }
+
+    return {
+      canUndo: false,
+      canClear: false,
+      undoTitle: 'Hoàn tác thao tác vừa rồi',
+      clearTitle: 'Xóa thao tác hiện tại',
+      onUndo: noop,
+      onClear: noop
+    };
+  }, [
+    measureMode,
+    measurePoints.length,
+    handleMeasureUndo,
+    clearMeasureState,
+    moduleMode,
+    isPlaceEditMode,
+    userRole,
+    proposalMode,
+    draftPoint,
+    draftLine.length,
+    targetGeomKind,
+    isRelocating,
+    lineEditKind,
+    reshapeHistory.length,
+    reshapeChangeCount,
+    mergeTarget,
+    geometryHistory.length,
+    handleClearToolDraft,
+    handleUndoDraftVertex,
+    handleResetRelocate,
+    handleUndoReshapeStep,
+    handleResetReshape,
+    handleClearMergeTarget,
+    handleUndoGeometryStep,
+    handleResetGeometry,
+    noop
+  ]);
+
+  // Cập nhật trực tiếp DOM để tránh re-render MainMap và vòng lặp setProps() của react-map-gl khi đang zoom 3D
+  const updateZoomBadge = useCallback((rawZoom: number) => {
+    const rounded = Number(rawZoom.toFixed(1));
+    if (zoomBadgeRef.current) {
+      zoomBadgeRef.current.textContent = `Z ${rounded.toFixed(1)}`;
+    }
+    return rounded;
+  }, []);
+
   const syncZoom = useCallback(
     (rawZoom: number) => {
-      const rounded = Number(rawZoom.toFixed(1));
+      const rounded = updateZoomBadge(rawZoom);
       if (rounded !== lastSyncedZoomRef.current) {
         lastSyncedZoomRef.current = rounded;
-        setZoomLevel(rounded);
         setMapZoom(rounded);
       }
     },
-    [setMapZoom]
+    [updateZoomBadge, setMapZoom]
   );
+
+  useEffect(() => {
+    if (userRole !== 'quan_tri' || !zoomBadgeRef.current) return;
+    const z = mapRef.current?.getMap()?.getZoom() ?? lastSyncedZoomRef.current;
+    zoomBadgeRef.current.textContent = `Z ${Number(z.toFixed(1)).toFixed(1)}`;
+  }, [userRole, mapLoaded]);
+
+  const showProposalModal =
+    moduleMode === 'places'
+    && isPlaceEditMode
+    && (proposalMode === 'add_point' || proposalMode === 'add_line' || Boolean(selectedPlaceFeature) || Boolean(liveEditingProposal));
+  const hasFocusPlaceCard = Boolean(
+    focusPlaceTarget && !selectedPlaceFeature && !visibleInspectedPoint && !coordJumpTarget && !visibleSelectedZone
+  );
+  const hasProposalDetailCard = Boolean(moduleMode === 'places' && liveSelectedProposal && !liveEditingProposal);
+  const hasBatchPickedCard = Boolean(batchPreview && batchPickedFeature && !liveSelectedProposal);
+  const canViewPlaceTable = Boolean(
+    authToken && (userRole === 'dia_chinh' || userRole === 'bien_tap' || userRole === 'quan_ly' || userRole === 'quan_tri')
+  );
+  const hasPlaceListDrawer = Boolean(moduleMode === 'places' && placeTableLayer && canViewPlaceTable);
+  const hasElevationProfile = measureMode === 'profile' && measurePoints.length >= 2;
+  const showCompassWidget = true;
+
+  const updateCompassBearing = useCallback((bearing: number) => {
+    compassRef.current?.updateBearing(bearing);
+  }, []);
+
+  useEffect(() => {
+    if (!showCompassWidget) return;
+    const bearing = mapRef.current?.getMap()?.getBearing() ?? 0;
+    updateCompassBearing(bearing);
+  }, [mapLoaded, showCompassWidget, updateCompassBearing]);
 
   const handleMapLoad = useCallback(() => {
     const map = mapRef.current?.getMap();
     if (map) {
+      if (typeof map.setCenterClampedToGround === 'function') {
+        map.setCenterClampedToGround(false);
+      }
       syncZoom(map.getZoom());
       syncMapBounds();
     }
     setMapLoaded(true);
   }, [syncZoom, syncMapBounds]);
 
+  const leftClearCls = isSidebarCollapsed
+    ? 'left-3 sm:left-4'
+    : 'left-3 sm:left-4 md:left-[376px]';
+
   return (
-    <main className="relative flex-1 min-w-0 h-full bg-[#e6efec]">
-      <MapControls onFitBounds={handleFitBounds} />
-      <EditToolbar
-        targetGeomKind={targetGeomKind}
-        targetTable={(activeTargetTable || null) as PlaceGroup | null}
-        effectiveGeometry={activeBaseGeometry}
-        lineEditKind={lineEditKind}
-        onSelectLineTool={handleSelectLineTool}
-        isRelocating={isRelocating}
-        onToggleRelocate={() =>
-          setDraftState((prev) => ({
-            mode: activeDraftKey,
-            point: prev.mode === activeDraftKey ? prev.point : null,
-            line: prev.mode === activeDraftKey ? prev.line : [],
-            relocating: prev.mode === activeDraftKey ? !prev.relocating : true
-          }))
-        }
-        onResetRelocate={() =>
-          setDraftState({ mode: activeDraftKey, point: null, line: [], relocating: true })
-        }
-        draftPoint={draftPoint}
-        draftLine={draftLine}
-        mergeTarget={mergeTarget}
-        onClearMergeTarget={() => setMergeTarget(null)}
-        keepPart={keepPart}
-        onChangeKeepPart={setKeepPart}
-        tenDoan2={tenDoan2}
-        onChangeTenDoan2={setTenDoan2}
-        reshapeGeometry={reshapeGeometry}
-        reshapeChangeCount={reshapeChangeCount}
-        reshapeTooManyVertices={visibleReshapeHandles.tooMany ? visibleReshapeHandles.totalInView : 0}
-        onResetReshape={() => {
-          setReshapeParts(extractLineParts(activeBaseGeometry));
-          setReshapeChangeCount(0);
-        }}
-        editStepCount={geometryHistory.length}
-        onConfirmLineTool={handleConfirmLineTool}
-        onUndoGeometryStep={() => setGeometryHistory((prev) => prev.slice(0, -1))}
-        onResetGeometry={() => {
-          setGeometryHistory([]);
-          setBaseLineMeta({});
-          setTenDoan2('');
-          resetEditToolState();
-          setProposalMode('none');
-        }}
-        onUndoVertex={() =>
-          setDraftState((prev) => ({
-            mode: activeDraftKey,
-            point: null,
-            line: prev.mode === activeDraftKey ? prev.line.slice(0, -1) : [],
-            relocating: false
-          }))
-        }
-        onClearToolDraft={() =>
-          setDraftState({ mode: activeDraftKey, point: null, line: [], relocating: false })
-        }
-        onClearAllDraft={resetAllEditState}
-      />
-      <MeasureToolbar
-        measurePoints={measurePoints}
-        onChangeMode={handleSelectMeasureMode}
-        onUndo={() => setMeasurePoints((prev) => prev.slice(0, -1))}
-        onClear={clearMeasureState}
-        onClose={() => {
-          clearMeasureState();
-          setMeasureMode('none');
-        }}
-      />
+    <main className="relative w-full h-full bg-slate-200">
+      {/* Lớp phủ flex 2 tầng: tránh thanh pill trên cùng và cột kính mờ bên trái */}
+      <div
+        className={`pointer-events-none absolute inset-0 z-20 flex flex-col pt-[68px] sm:pt-[72px] pb-3 sm:pb-4 pr-3 sm:pr-4 gap-2 overflow-hidden transition-[padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          isSidebarCollapsed ? 'pl-3 sm:pl-4' : 'pl-3 sm:pl-4 md:pl-[376px]'
+        }`}
+      >
+        <div className="w-full flex flex-col items-end gap-2 shrink-0 pr-11 sm:pr-12 empty:hidden">
+          <ToolsRibbon
+            canUndo={ribbonAction.canUndo}
+            canClear={ribbonAction.canClear}
+            undoTitle={ribbonAction.undoTitle}
+            clearTitle={ribbonAction.clearTitle}
+            onUndo={ribbonAction.onUndo}
+            onClear={ribbonAction.onClear}
+            onClearEditDraft={resetAllEditState}
+          />
+          <EditToolbar
+            targetGeomKind={targetGeomKind}
+            targetTable={(activeTargetTable || null) as PlaceGroup | null}
+            effectiveGeometry={activeBaseGeometry}
+            lineEditKind={lineEditKind}
+            onSelectLineTool={handleSelectLineTool}
+            isRelocating={isRelocating}
+            onToggleRelocate={() =>
+              setDraftState((prev) => ({
+                mode: activeDraftKey,
+                point: prev.mode === activeDraftKey ? prev.point : null,
+                line: prev.mode === activeDraftKey ? prev.line : [],
+                relocating: prev.mode === activeDraftKey ? !prev.relocating : true
+              }))
+            }
+            onResetRelocate={handleResetRelocate}
+            draftPoint={draftPoint}
+            draftLine={draftLine}
+            mergeTarget={mergeTarget}
+            onClearMergeTarget={handleClearMergeTarget}
+            keepPart={keepPart}
+            onChangeKeepPart={setKeepPart}
+            tenDoan2={tenDoan2}
+            onChangeTenDoan2={setTenDoan2}
+            reshapeGeometry={reshapeGeometry}
+            reshapeChangeCount={reshapeChangeCount}
+            reshapeTooManyVertices={visibleReshapeHandles.tooMany ? visibleReshapeHandles.totalInView : 0}
+            onResetReshape={handleResetReshape}
+            editStepCount={geometryHistory.length}
+            onConfirmLineTool={handleConfirmLineTool}
+            onUndoGeometryStep={handleUndoGeometryStep}
+            onResetGeometry={handleResetGeometry}
+            onUndoVertex={handleUndoDraftVertex}
+            onClearToolDraft={handleClearToolDraft}
+            onClearAllDraft={resetAllEditState}
+          />
+          <MeasureToolbar
+            measurePoints={measurePoints}
+            onChangeMode={handleSelectMeasureMode}
+            onUndo={handleMeasureUndo}
+            onClear={clearMeasureState}
+            onClose={() => {
+              clearMeasureState();
+              setMeasureMode('none');
+            }}
+          />
       {batchPreview && (
         <BatchPreviewBar
           batch={batchPreview.meta}
@@ -2132,38 +3017,118 @@ export const MainMap: React.FC = () => {
           }}
         />
       )}
-      <div className="pointer-events-none absolute top-3 right-14 sm:top-4 sm:right-16 z-20 flex flex-col items-end gap-2.5 max-h-[calc(100%-2rem)]">
-        <div className="pointer-events-auto">
-          <Terrain3DPanel />
+          {visibleOutsideNotice && (
+            <div className="pointer-events-none bg-[#0f172a]/90 text-white px-3.5 py-2 rounded-lg shadow-md text-xs font-medium max-w-full text-center">
+              {visibleOutsideNotice}
+            </div>
+          )}
+          {webglError && (
+            <div className="pointer-events-auto max-w-md bg-amber-50 border border-amber-300 text-amber-950 px-3.5 py-2.5 rounded-xl shadow-lg text-xs flex items-start gap-2">
+              <span className="flex-1">{webglError}</span>
+              <button
+                type="button"
+                onClick={() => setWebglError(null)}
+                className="p-0.5 rounded hover:bg-amber-200"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </div>
 
-        {visibleInspectedPoint && (
-          <div
-            className="pointer-events-auto w-[295px] sm:w-[318px] max-h-[calc(100vh-11rem)] flex flex-col bg-white/95 backdrop-blur-sm border border-[#d8e4e0] rounded-xl shadow-lg text-[#0f241f] overflow-hidden"
-            onMouseEnter={(e) => e.stopPropagation()}
-            onMouseMove={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between bg-[#edf4f2]/90 border-b border-[#d8e4e0] shrink-0">
+        <div className="flex-1 min-h-0 flex items-stretch justify-between gap-2">
+          <div className="min-w-0 flex-1" />
+          <div className="flex flex-col items-end gap-2 min-h-0 max-h-full pr-11 sm:pr-12 pb-6">
+            <div className="pointer-events-auto flex flex-col min-h-0 max-h-full">
+              <Terrain3DPanel />
+            </div>
+
+            {moduleMode === 'places' && isProposalListOpen && showMyProposals && canViewPlaceTable && (
+              <ProposalListPopup onClose={() => setProposalListOpen(false)} />
+            )}
+
+            {hasProposalDetailCard && liveSelectedProposal && (
+              <ProposalDetailCard
+                key={`${liveSelectedProposal.kind}-${liveSelectedProposal.id}`}
+                proposal={liveSelectedProposal}
+                userRole={userRole}
+                authToken={authToken}
+                onEdit={() => {
+                  const dm = liveSelectedProposal.du_lieu_moi;
+                  const rawKind = typeof dm?.kieu_chinh_sua === 'string' ? (dm.kieu_chinh_sua as LineEditKind) : undefined;
+                  const rawMerge =
+                    dm?.tuyen_gop_id !== undefined && dm?.tuyen_gop_id !== null && String(dm.tuyen_gop_id) !== ''
+                      ? Number(dm.tuyen_gop_id)
+                      : undefined;
+                  const rawTen2 = typeof dm?.ten_doan_2 === 'string' ? dm.ten_doan_2 : '';
+                  setIsPlaceEditMode(true);
+                  setProposalMode('none');
+                  setSelectedPlaceFeature(null);
+                  resetEditToolState();
+                  setGeometryHistory([]);
+                  setProposalAction(liveSelectedProposal.loai_thao_tac);
+                  setBaseLineMeta({
+                    kind: rawKind,
+                    mergeTargetId: Number.isFinite(rawMerge) ? rawMerge : undefined,
+                    tenDoan2: rawTen2 || undefined
+                  });
+                  setTenDoan2(rawTen2);
+                  setEditingProposal(liveSelectedProposal);
+                }}
+                onUpdated={(info) => {
+                  try { window.localStorage.setItem('webgis_portal_sync', String(Date.now())); } catch { /* ignore */ }
+                  if (info?.status === 'tu_choi' || info?.archived) {
+                    setSelectedProposal(null);
+                    if (typeof window !== 'undefined') {
+                      const url = new URL(window.location.href);
+                      if (url.searchParams.has('proposal_id') || url.searchParams.has('proposal_kind')) {
+                        url.searchParams.delete('proposal_id');
+                        url.searchParams.delete('proposal_kind');
+                        window.history.replaceState({}, '', url.toString());
+                      }
+                    }
+                    fetchProposals();
+                    showTemporaryNotice('Đã từ chối đề xuất và chuyển vào lịch sử rà soát.');
+                    return;
+                  }
+                  fetchProposals();
+                  showTemporaryNotice('Đã tiếp thu đề xuất.');
+                }}
+                onDeleted={() => {
+                  setSelectedProposal(null);
+                  fetchProposals();
+                }}
+                onClose={() => setSelectedProposal(null)}
+              />
+            )}
+
+            {visibleInspectedPoint && !showProposalModal && (
+              <div
+                className="ui-slide-down pointer-events-auto w-[290px] sm:w-[318px] min-h-0 flex flex-col bg-white border border-slate-200 rounded-xl shadow-lg text-[#1e293b] overflow-hidden"
+                onMouseEnter={(e) => e.stopPropagation()}
+                onMouseMove={(e) => e.stopPropagation()}
+              >
+            <div className="flex items-center justify-between bg-[#f1f5f9]/90 border-b border-[#e6ebf1] shrink-0">
               <button
                 type="button"
                 onClick={() => setInspectCardExpanded((v) => !v)}
-                className="flex-1 min-w-0 px-3 py-2 flex items-center justify-between gap-2 text-[13px] font-semibold text-[#0f241f] hover:bg-[#edf4f2] text-left"
+                className="flex-1 min-w-0 px-3 py-2 flex items-center justify-between gap-2 text-[13px] font-semibold text-[#1e293b] hover:bg-[#f1f5f9] text-left"
               >
                 <span className="flex items-center gap-2 min-w-0">
-                  <MapPin className="w-4 h-4 text-[#0f766e] shrink-0" />
+                  <MapPin className="w-4 h-4 text-[#059669] shrink-0" />
                   <span className="truncate">Thông tin địa danh, địa hình</span>
                 </span>
                 {inspectCardExpanded ? (
-                  <ChevronUp className="w-4 h-4 text-[#475e58] shrink-0" />
+                  <ChevronUp className="w-4 h-4 text-[#334155] shrink-0" />
                 ) : (
-                  <ChevronDown className="w-4 h-4 text-[#475e58] shrink-0" />
+                  <ChevronDown className="w-4 h-4 text-[#334155] shrink-0" />
                 )}
               </button>
               <button
                 type="button"
                 title="Đóng và bỏ ghim"
                 onClick={() => setInspectedPoint(null)}
-                className="px-2.5 py-2 text-[#475e58] hover:text-[#0f241f] hover:bg-[#edf4f2] border-l border-[#d8e4e0]"
+                className="px-2.5 py-2 text-[#334155] hover:text-[#1e293b] hover:bg-[#f1f5f9] border-l border-[#e6ebf1]"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -2185,29 +3150,29 @@ export const MainMap: React.FC = () => {
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="inline-flex items-center gap-1.5 font-semibold text-amber-900">
                           <span
-                            className="w-2.5 h-2.5 rounded-full shrink-0 border border-[#0f241f]/25"
+                            className="w-2.5 h-2.5 rounded-full shrink-0 border border-[#0f172a]/25"
                             style={{ backgroundColor: meta.color }}
                           />
                           {meta.label}
                         </span>
                         <span className="font-mono text-[11px] text-amber-800">#{pInfo.id}</span>
                       </div>
-                      <p className="text-[14px] font-bold text-[#0f241f] leading-snug">
+                      <p className="text-[14px] font-semibold text-[#1e293b] leading-snug">
                         {newName || '(Không tên)'}
                       </p>
                       {oldName && oldName !== newName && (
-                        <p className="text-[11.5px] text-[#475e58]">
-                          Tên cũ: <span className="font-medium text-[#0f241f]">{oldName}</span>
+                        <p className="text-[11.5px] text-[#334155]">
+                          Tên cũ: <span className="font-medium text-[#1e293b]">{oldName}</span>
                         </p>
                       )}
                       {(generic || code) && (
-                        <p className="text-[11.5px] text-[#475e58]">
-                          {generic && <span>Loại: <strong className="text-[#0f241f]">{generic}</strong></span>}
+                        <p className="text-[11.5px] text-[#334155]">
+                          {generic && <span>Loại: <strong className="text-[#1e293b]">{generic}</strong></span>}
                           {generic && code && ' · '}
                           {code && <span>Mã: <span className="font-mono">{code}</span></span>}
                         </p>
                       )}
-                      {note && <p className="text-[11.5px] text-[#475e58] italic">Ghi chú: {note}</p>}
+                      {note && <p className="text-[11.5px] text-[#334155] italic">Ghi chú: {note}</p>}
                     </div>
                   );
                 })()}
@@ -2216,16 +3181,16 @@ export const MainMap: React.FC = () => {
                   const pv = visibleInspectedPoint.placePublicPreview;
                   const meta = PLACE_LAYER_META[pv.source_table];
                   return (
-                    <div className="rounded-lg border border-[#d8e4e0] bg-[#f4f8f7] p-2.5 space-y-1">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0f766e]">
+                    <div className="rounded-lg border border-[#e6ebf1] bg-[#f8fafc] p-2.5 space-y-1">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#059669]">
                         <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0 border border-[#0f241f]/25"
+                          className="w-2.5 h-2.5 rounded-full shrink-0 border border-[#0f172a]/25"
                           style={{ backgroundColor: meta.color }}
                         />
                         <span>{meta.label}</span>
                       </div>
-                      <p className="text-[14px] font-bold text-[#0f241f] leading-snug">{pv.ten}</p>
-                      <p className="text-[11.5px] text-[#475e58] italic">
+                      <p className="text-[14px] font-semibold text-[#1e293b] leading-snug">{pv.ten}</p>
+                      <p className="text-[11.5px] text-[#334155] italic">
                         Đăng nhập để xem đầy đủ thuộc tính chi tiết địa danh.
                       </p>
                     </div>
@@ -2233,15 +3198,15 @@ export const MainMap: React.FC = () => {
                 })()}
 
                 {visibleInspectedPoint.communeName && (
-                  <p className="text-xs font-semibold text-[#0f766e] border-b border-[#edf4f2] pb-1.5">
+                  <p className="text-[13px] font-semibold text-slate-900 border-b border-slate-100 pb-1.5">
                     {visibleInspectedPoint.communeName}
                   </p>
                 )}
 
-                <div className="rounded-lg bg-[#f4f8f7] border border-[#d8e4e0] divide-y divide-[#d8e4e0]/70 text-xs">
+                <div className="rounded-lg bg-[#f8fafc] border border-[#e6ebf1] divide-y divide-[#e2e8f0]/70 text-xs">
                   <div className="px-2.5 py-1.5 flex items-center justify-between gap-2">
-                    <span className="text-[#475e58]">Độ cao</span>
-                    <strong className="text-[#0f241f] tabular-nums">
+                    <span className="text-[#334155]">Độ cao</span>
+                    <strong className="font-medium text-slate-900 tabular-nums">
                       {visibleInspectedPoint.elevationM !== null
                         ? `${visibleInspectedPoint.elevationM.toLocaleString('vi-VN', {
                             minimumFractionDigits: 1,
@@ -2252,8 +3217,8 @@ export const MainMap: React.FC = () => {
                   </div>
 
                   <div className="px-2.5 py-1.5 flex items-center justify-between gap-2">
-                    <span className="text-[#475e58]">Độ dốc</span>
-                    <strong className="text-[#0f241f] text-right tabular-nums">
+                    <span className="text-[#334155]">Độ dốc</span>
+                    <strong className="font-medium text-slate-900 text-right tabular-nums">
                       {visibleInspectedPoint.slopeDeg !== null
                         ? `${visibleInspectedPoint.slopeDeg.toLocaleString('vi-VN', {
                             minimumFractionDigits: 1,
@@ -2265,8 +3230,8 @@ export const MainMap: React.FC = () => {
                   </div>
 
                   <div className="px-2.5 py-1.5 flex items-center justify-between gap-2">
-                    <span className="text-[#475e58]">Hướng sườn</span>
-                    <strong className="text-[#0f241f] text-right tabular-nums">
+                    <span className="text-[#334155]">Hướng sườn</span>
+                    <strong className="font-medium text-slate-900 text-right tabular-nums">
                       {visibleInspectedPoint.aspectDeg !== null
                         ? `${visibleInspectedPoint.aspectDeg.toLocaleString('vi-VN', {
                             minimumFractionDigits: 1,
@@ -2278,10 +3243,10 @@ export const MainMap: React.FC = () => {
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 bg-[#f4f8f6] border border-[#d8e4e0]/70 rounded-lg px-2.5 py-1.5">
+                  <div className="flex items-center justify-between gap-2 bg-[#f8fafc] border border-[#e6ebf1]/70 rounded-lg px-2.5 py-1.5">
                     <div className="min-w-0">
-                      <span className="text-[11px] font-semibold text-[#475e58] mr-1.5">DD:</span>
-                      <span className="font-mono text-xs text-[#0f241f] select-all">
+                      <span className="text-[11px] font-medium text-slate-600 mr-1.5">DD</span>
+                      <span className="font-sans tabular-nums font-medium text-xs text-slate-900 select-all">
                         {formatCoordDD(visibleInspectedPoint.lat, visibleInspectedPoint.lng)}
                       </span>
                     </div>
@@ -2291,16 +3256,16 @@ export const MainMap: React.FC = () => {
                       onClick={() =>
                         handleCopyCoord(formatCoordDD(visibleInspectedPoint.lat, visibleInspectedPoint.lng), 'dd')
                       }
-                      className="p-1.5 rounded-md hover:bg-[#d8e4e0]/70 text-[#0f766e] shrink-0"
+                      className="p-1.5 rounded-md hover:bg-[#e2e8f0]/70 text-[#059669] shrink-0"
                     >
                       {copiedCoordKind === 'dd' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                     </button>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 bg-[#f4f8f6] border border-[#d8e4e0]/70 rounded-lg px-2.5 py-1.5">
+                  <div className="flex items-center justify-between gap-2 bg-[#f8fafc] border border-[#e6ebf1]/70 rounded-lg px-2.5 py-1.5">
                     <div className="min-w-0">
-                      <span className="text-[11px] font-semibold text-[#475e58] mr-1.5">DMS:</span>
-                      <span className="font-mono text-xs text-[#0f241f] select-all">
+                      <span className="text-[11px] font-medium text-slate-600 mr-1.5">DMS</span>
+                      <span className="font-sans tabular-nums font-medium text-xs text-slate-900 select-all">
                         {formatCoordDMS(visibleInspectedPoint.lat, visibleInspectedPoint.lng)}
                       </span>
                     </div>
@@ -2310,7 +3275,7 @@ export const MainMap: React.FC = () => {
                       onClick={() =>
                         handleCopyCoord(formatCoordDMS(visibleInspectedPoint.lat, visibleInspectedPoint.lng), 'dms')
                       }
-                      className="p-1.5 rounded-md hover:bg-[#d8e4e0]/70 text-[#0f766e] shrink-0"
+                      className="p-1.5 rounded-md hover:bg-[#e2e8f0]/70 text-[#059669] shrink-0"
                     >
                       {copiedCoordKind === 'dms' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                     </button>
@@ -2318,51 +3283,352 @@ export const MainMap: React.FC = () => {
                 </div>
               </div>
             )}
+              </div>
+            )}
           </div>
-        )}
+        </div>
       </div>
 
-      {coordJumpTarget && (
+      {hasElevationProfile && (
+        <ElevationProfileCard
+          points={measurePoints}
+          onHoverSample={setHoverProfileSample}
+          onSelectSample={handleSelectProfileSample}
+          onExtremesChange={setProfileExtremes}
+          onClose={() => {
+            clearMeasureState();
+            setMeasureMode('none');
+          }}
+        />
+      )}
+
+      {(visibleSelectedZone || coordJumpTarget) && (
         <div
-          className="absolute bottom-9 left-3 sm:left-4 z-20 bg-white/95 backdrop-blur-sm border border-[#d8e4e0] rounded-xl shadow-lg px-3 py-2 flex items-center gap-2.5 text-xs max-w-[320px]"
+          className={`pointer-events-none absolute bottom-10 ${leftClearCls} z-20 flex flex-col items-start gap-2 transition-[left] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]`}
           onMouseEnter={(e) => e.stopPropagation()}
           onMouseMove={(e) => e.stopPropagation()}
         >
-          <MapPin className="w-4 h-4 text-[#dc2626] shrink-0" />
-          <div className="min-w-0 flex-1">
-            <p className="font-mono font-bold text-[#0f241f] truncate">{formatCoordDD(coordJumpTarget.lat, coordJumpTarget.lng)}</p>
-            <p className="text-[10.5px] font-mono text-[#475e58] truncate">
-              {formatCoordDMS(coordJumpTarget.lat, coordJumpTarget.lng)}
-            </p>
-          </div>
-          <button
-            type="button"
-            title="Sao chép tọa độ"
-            onClick={() => handleCopyCoord(formatCoordDD(coordJumpTarget.lat, coordJumpTarget.lng), 'dd')}
-            className="p-1 rounded hover:bg-[#edf4f2] text-[#0f766e]"
-          >
-            {copiedCoordKind === 'dd' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => setCoordJumpTarget(null)}
-            title="Bỏ ghim tọa độ"
-            className="p-0.5 rounded hover:bg-[#edf4f2] text-[#475e58]"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          {visibleSelectedZone && (
+            <div className="pointer-events-auto w-[290px] sm:w-[320px] max-h-[70vh] flex flex-col bg-white border border-slate-200 rounded-xl shadow-lg text-xs text-[#1e293b] overflow-hidden">
+              <div
+                className={`flex items-center justify-between border-b shrink-0 ${
+                  visibleSelectedZone.kind === 'loss'
+                    ? 'bg-red-50/95 border-red-100'
+                    : 'bg-cyan-50/95 border-cyan-100'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setZoneCardExpanded((v) => !v)}
+                  className="flex-1 min-w-0 px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-black/[0.03] transition-colors"
+                >
+                  <span className="flex items-center gap-1.5 font-semibold min-w-0">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{
+                        backgroundColor: visibleSelectedZone.kind === 'loss' ? '#dc2626' : '#0891b2'
+                      }}
+                    />
+                    <span className="truncate">
+                      {visibleSelectedZone.kind === 'loss'
+                        ? visibleSelectedZone.mode === 'cumulative'
+                          ? 'Rừng mất tích lũy'
+                          : 'Khoảnh rừng bị mất'
+                        : visibleSelectedZone.mode === 'cumulative'
+                          ? 'Rừng bổ sung tích lũy'
+                          : 'Khoảnh trồng/tăng rừng'}
+                    </span>
+                  </span>
+                  {zoneCardExpanded ? (
+                    <ChevronDown className="w-3.5 h-3.5 text-[#334155] shrink-0" />
+                  ) : (
+                    <ChevronUp className="w-3.5 h-3.5 text-[#334155] shrink-0" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedZone(null);
+                    setBufferRadiusKm(0);
+                    setBufferState({ key: '', result: null });
+                    setActiveBufferGroup('all');
+                    setHighlightedBufferPlace(null);
+                  }}
+                  title="Đóng"
+                  className="px-2.5 py-2 text-[#334155] hover:text-[#1e293b] hover:bg-black/[0.04] border-l border-[#e6ebf1]/70 transition-colors shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {zoneCardExpanded && (
+                <div className="p-3 space-y-2 overflow-y-auto min-h-0">
+                  {visibleSelectedZone.commune?.ten_xa && (
+                    <p className="text-[11px] font-semibold text-[#059669]">
+                      {visibleSelectedZone.commune.ten_xa}
+                    </p>
+                  )}
+
+                  <div className="flex items-center justify-between gap-3 text-[11px]">
+                    <span className="text-[#334155]">Giai đoạn</span>
+                    <span className="px-2 py-0.5 rounded-md bg-[#f8fafc] border border-[#e6ebf1] font-semibold text-[#1e293b] tabular-nums">
+                      {visibleSelectedZone.from} → {visibleSelectedZone.to}
+                    </span>
+                  </div>
+
+                  <div className="pt-1.5 border-t border-[#f1f5f9] flex items-baseline justify-between gap-3">
+                    <span className="text-[11px] text-[#334155]">Diện tích</span>
+                    <div className="text-right tabular-nums">
+                      <strong className={`text-sm font-semibold ${visibleSelectedZone.kind === 'loss' ? 'text-red-700' : 'text-cyan-700'}`}>
+                        {visibleSelectedZone.areaHa.toLocaleString('vi-VN')} ha
+                      </strong>
+                      <span className="block text-[11px] text-[#334155]">
+                        ({Math.round(visibleSelectedZone.areaHa * 10000).toLocaleString('vi-VN')} m²)
+                      </span>
+                    </div>
+                  </div>
+
+                  {visibleSelectedZone.terrain && (visibleSelectedZone.terrain.dominant_elev_band || visibleSelectedZone.terrain.dominant_slope_band) && (
+                    <div className="pt-1.5 border-t border-[#f1f5f9] space-y-0.5 text-[11px] text-[#334155]">
+                      <p>
+                        Địa hình chủ đạo:{' '}
+                        <strong className="text-[#1e293b]">
+                          {[
+                            visibleSelectedZone.terrain.dominant_elev_band,
+                            visibleSelectedZone.terrain.dominant_slope_band
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </strong>
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Thanh kéo vùng đệm tròn (Buffer 0–10 km) lấy từ tâm khoảnh */}
+                  <div className="pt-2 border-t border-[#f1f5f9] space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-semibold text-[#1e293b]">Vùng đệm địa danh</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-[#059669] tabular-nums">
+                          {bufferRadiusKm > 0 ? `${bufferRadiusKm.toLocaleString('vi-VN')} km` : 'Tắt'}
+                        </span>
+                        {bufferRadiusKm > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleFitBufferCircle}
+                            className="px-1.5 py-0.5 rounded border border-[#047857]/30 bg-[#f1f5f9] text-[#059669] text-[11px] font-medium hover:bg-[#e2e8f0]"
+                          >
+                            Vừa vòng
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <input
+                      type="range"
+                      min={0}
+                      max={10}
+                      step={0.5}
+                      value={bufferRadiusKm}
+                      onChange={(e) => {
+                        const next = Number(e.target.value);
+                        setBufferRadiusKm(next);
+                        if (next <= 0) {
+                          setActiveBufferGroup('all');
+                          setHighlightedBufferPlace(null);
+                        }
+                      }}
+                      className="w-full accent-[#059669]"
+                    />
+
+                    <div className="grid grid-cols-4 gap-1 text-[11px]">
+                      {[0, 2, 5, 10].map((km) => (
+                        <button
+                          key={km}
+                          type="button"
+                          onClick={() => {
+                            setBufferRadiusKm(km);
+                            if (km <= 0) {
+                              setActiveBufferGroup('all');
+                              setHighlightedBufferPlace(null);
+                            }
+                          }}
+                          className={`py-0.5 rounded border font-medium tabular-nums transition-colors ${
+                            bufferRadiusKm === km
+                              ? 'bg-[#059669] border-[#047857] text-white'
+                              : 'bg-white border-[#e6ebf1] text-[#334155] hover:bg-[#f8fafc]'
+                          }`}
+                        >
+                          {km === 0 ? 'Tắt' : `${km} km`}
+                        </button>
+                      ))}
+                    </div>
+
+                    {bufferRadiusKm > 0 && (
+                      <div className="space-y-1.5 pt-1">
+                        {bufferLoading ? (
+                          <p className="text-[11px] text-[#334155]">Đang quét địa danh trong {bufferRadiusKm.toLocaleString('vi-VN')} km…</p>
+                        ) : !bufferResult || bufferResult.total === 0 ? (
+                          <p className="text-[11px] text-[#334155]">
+                            Không có điểm/tuyến địa danh (<span className="font-mono">tendiadanh</span>) trong {bufferRadiusKm.toLocaleString('vi-VN')} km.
+                          </p>
+                        ) : (
+                          <>
+                            <p className="text-[11px] text-[#334155]">
+                              Tìm thấy <strong className="text-[#1e293b] tabular-nums">{bufferResult.total.toLocaleString('vi-VN')}</strong> địa danh trong {bufferRadiusKm.toLocaleString('vi-VN')} km
+                            </p>
+
+                            <div className="flex flex-wrap gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setActiveBufferGroup('all')}
+                                className={`px-1.5 py-0.5 rounded-full border text-[11px] font-medium tabular-nums ${
+                                  activeBufferGroup === 'all'
+                                    ? 'bg-[#059669] border-[#047857] text-white'
+                                    : 'bg-white border-[#e6ebf1] text-[#334155] hover:bg-[#f8fafc]'
+                                }`}
+                              >
+                                Tất cả ({bufferResult.total})
+                              </button>
+                              {BUFFER_GROUP_ORDER.map((grp) => {
+                                const cnt = bufferResult.groups[grp]?.total || 0;
+                                if (cnt === 0) return null;
+                                const active = activeBufferGroup === grp;
+                                return (
+                                  <button
+                                    key={grp}
+                                    type="button"
+                                    onClick={() => setActiveBufferGroup(active ? 'all' : grp)}
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[11px] font-medium tabular-nums ${
+                                      active
+                                        ? 'bg-[#f1f5f9] border-[#047857]/60 text-[#1e293b]'
+                                        : 'bg-white border-[#e6ebf1] text-[#334155] hover:bg-[#f8fafc]'
+                                    }`}
+                                  >
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full border border-slate-500/40 shrink-0"
+                                      style={{ backgroundColor: PLACE_LAYER_META[grp].color }}
+                                    />
+                                    {BUFFER_GROUP_SHORT_LABEL[grp]} ({cnt})
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className="max-h-44 overflow-y-auto rounded-lg border border-[#f1f5f9] divide-y divide-[#f1f5f9] bg-white">
+                              {bufferItems.map((item) => {
+                                const isActive =
+                                  highlightedBufferPlace?.source_table === item.source_table
+                                  && highlightedBufferPlace?.id === item.id;
+                                return (
+                                  <button
+                                    key={`${item.source_table}-${item.id}`}
+                                    type="button"
+                                    onClick={() => setHighlightedBufferPlace(isActive ? null : item)}
+                                    className={`w-full px-2 py-1.5 text-left flex items-center justify-between gap-2 text-[11px] transition-colors ${
+                                      isActive ? 'bg-amber-50 text-amber-950 font-semibold' : 'hover:bg-[#f8fafc] text-[#1e293b]'
+                                    }`}
+                                  >
+                                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                                      <span
+                                        className="w-2 h-2 rounded-full border border-slate-500/40 shrink-0"
+                                        style={{ backgroundColor: PLACE_LAYER_META[item.source_table].color }}
+                                      />
+                                      <span className="truncate">{item.name}</span>
+                                    </span>
+                                    <span className="text-[11px] text-[#334155] tabular-nums shrink-0">
+                                      {formatBufferDistanceVi(item.distance_m)}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col gap-1.5 pt-1">
+                    {visibleSelectedZone.feature && (
+                      <button
+                        type="button"
+                        onClick={() => setIsolateSelectedZone((v) => !v)}
+                        className={`w-full py-1.5 px-2 rounded-lg border text-[11px] font-semibold transition-colors ${
+                          isolateSelectedZone
+                            ? 'border-[#047857]/40 bg-[#f1f5f9] text-[#059669] hover:bg-[#e2e8f0]'
+                            : 'border-[#e6ebf1] bg-white text-[#334155] hover:bg-[#f8fafc]'
+                        }`}
+                      >
+                        {isolateSelectedZone ? 'Hiện lại lớp rừng' : 'Chỉ xem khoảnh này'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const parts = [
+                          `${visibleSelectedZone.kind === 'loss' ? 'Khoảnh mất rừng' : 'Khoảnh trồng/tăng rừng'} ${visibleSelectedZone.areaHa.toLocaleString('vi-VN')} ha (${visibleSelectedZone.from}→${visibleSelectedZone.to})`,
+                          visibleSelectedZone.commune?.ten_xa || '',
+                          visibleSelectedZone.terrain?.dominant_elev_band || visibleSelectedZone.terrain?.dominant_slope_band
+                            ? [visibleSelectedZone.terrain.dominant_elev_band, visibleSelectedZone.terrain.dominant_slope_band].filter(Boolean).join(' · ')
+                            : '',
+                          bufferRadiusKm > 0 && bufferResult
+                            ? `trong ${bufferRadiusKm.toLocaleString('vi-VN')} km có ${bufferResult.total} địa danh`
+                            : '',
+                          `(${formatCoordDD(visibleSelectedZone.lat, visibleSelectedZone.lng)})`
+                        ].filter(Boolean);
+                        handleCopyCoord(parts.join(' — '), 'zone');
+                      }}
+                      className="w-full py-1.5 px-2 rounded-lg border border-[#e6ebf1] bg-[#f8fafc] hover:bg-[#f1f5f9] text-[#059669] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      {copiedCoordKind === 'zone' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedCoordKind === 'zone' ? 'Đã chép mô tả thực địa' : 'Sao chép mô tả thực địa'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {coordJumpTarget && (
+            <div className="pointer-events-auto bg-white border border-slate-200 rounded-xl shadow-lg px-3 py-2 flex items-center gap-2.5 text-xs max-w-[320px]">
+              <MapPin className="w-4 h-4 text-[#dc2626] shrink-0" />
+              <div className="min-w-0 flex-1">
+                <p className="font-mono font-semibold text-[#1e293b] truncate">{formatCoordDD(coordJumpTarget.lat, coordJumpTarget.lng)}</p>
+                <p className="text-[11px] font-mono text-[#334155] truncate">
+                  {formatCoordDMS(coordJumpTarget.lat, coordJumpTarget.lng)}
+                </p>
+              </div>
+              <button
+                type="button"
+                title="Sao chép tọa độ"
+                onClick={() => handleCopyCoord(formatCoordDD(coordJumpTarget.lat, coordJumpTarget.lng), 'dd')}
+                className="p-1 rounded hover:bg-[#f1f5f9] text-[#059669]"
+              >
+                {copiedCoordKind === 'dd' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCoordJumpTarget(null)}
+                title="Bỏ ghim tọa độ"
+                className="p-0.5 rounded hover:bg-[#f1f5f9] text-[#334155]"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {focusPlaceTarget && !selectedPlaceFeature && !visibleInspectedPoint && !coordJumpTarget && (
-        <div className="absolute bottom-8 left-3 sm:left-4 z-20 bg-white/95 backdrop-blur-sm border border-[#d8e4e0] rounded-xl shadow-lg px-3 py-2 flex items-center gap-2.5 text-xs max-w-[300px]">
+      {hasFocusPlaceCard && focusPlaceTarget && (
+        <div className={`ui-pop-in absolute bottom-10 ${leftClearCls} z-20 bg-white border border-slate-200 rounded-2xl shadow-lg px-3 py-2 flex items-center gap-2.5 text-xs max-w-[300px] transition-[left] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]`}>
           <span
-            className="w-2.5 h-2.5 rounded-full shrink-0 border border-[#0f241f]/25"
+            className="w-2.5 h-2.5 rounded-full shrink-0 border border-[#0f172a]/25"
             style={{ backgroundColor: PLACE_LAYER_META[focusPlaceTarget.source_table].color }}
           />
           <div className="min-w-0 flex-1">
-            <p className="font-bold text-[#0f241f] truncate">{focusPlaceTarget.ten}</p>
-            <p className="text-[10.5px] text-[#475e58] truncate">
+            <p className="font-semibold text-[#1e293b] truncate">{focusPlaceTarget.ten}</p>
+            <p className="text-[11px] text-[#334155] truncate">
               {PLACE_LAYER_META[focusPlaceTarget.source_table].label}
               {focusPlaceTarget.ten_xa ? ` · ${focusPlaceTarget.ten_xa}` : ''}
             </p>
@@ -2371,14 +3637,14 @@ export const MainMap: React.FC = () => {
             type="button"
             onClick={() => setFocusPlaceTarget(null)}
             title="Bỏ ghim tìm kiếm"
-            className="p-0.5 rounded hover:bg-[#edf4f2] text-[#475e58]"
+            className="p-0.5 rounded hover:bg-[#f1f5f9] text-[#334155]"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      {moduleMode === 'places' && isPlaceEditMode && (proposalMode === 'add_point' || proposalMode === 'add_line' || selectedPlaceFeature || liveEditingProposal) && (
+      {showProposalModal && (
         <PlaceProposalModal
           key={
             liveEditingProposal
@@ -2436,64 +3702,9 @@ export const MainMap: React.FC = () => {
         />
       )}
 
-      {moduleMode === 'places' && liveSelectedProposal && !liveEditingProposal && (
-        <ProposalDetailCard
-          key={`${liveSelectedProposal.kind}-${liveSelectedProposal.id}`}
-          proposal={liveSelectedProposal}
-          userRole={userRole}
-          authToken={authToken}
-          onEdit={() => {
-            const dm = liveSelectedProposal.du_lieu_moi;
-            const rawKind = typeof dm?.kieu_chinh_sua === 'string' ? (dm.kieu_chinh_sua as LineEditKind) : undefined;
-            const rawMerge =
-              dm?.tuyen_gop_id !== undefined && dm?.tuyen_gop_id !== null && String(dm.tuyen_gop_id) !== ''
-                ? Number(dm.tuyen_gop_id)
-                : undefined;
-            const rawTen2 = typeof dm?.ten_doan_2 === 'string' ? dm.ten_doan_2 : '';
-            setIsPlaceEditMode(true);
-            setProposalMode('none');
-            setSelectedPlaceFeature(null);
-            resetEditToolState();
-            setGeometryHistory([]);
-            setProposalAction(liveSelectedProposal.loai_thao_tac);
-            setBaseLineMeta({
-              kind: rawKind,
-              mergeTargetId: Number.isFinite(rawMerge) ? rawMerge : undefined,
-              tenDoan2: rawTen2 || undefined
-            });
-            setTenDoan2(rawTen2);
-            setEditingProposal(liveSelectedProposal);
-          }}
-          onUpdated={(info) => {
-            try { window.localStorage.setItem('webgis_portal_sync', String(Date.now())); } catch { /* ignore */ }
-            if (info?.status === 'tu_choi' || info?.archived) {
-              setSelectedProposal(null);
-              if (typeof window !== 'undefined') {
-                const url = new URL(window.location.href);
-                if (url.searchParams.has('proposal_id') || url.searchParams.has('proposal_kind')) {
-                  url.searchParams.delete('proposal_id');
-                  url.searchParams.delete('proposal_kind');
-                  window.history.replaceState({}, '', url.toString());
-                }
-              }
-              fetchProposals();
-              showTemporaryNotice('Đã từ chối đề xuất và chuyển vào lịch sử rà soát.');
-              return;
-            }
-            fetchProposals();
-            showTemporaryNotice('Đã tiếp thu đề xuất.');
-          }}
-          onDeleted={() => {
-            setSelectedProposal(null);
-            fetchProposals();
-          }}
-          onClose={() => setSelectedProposal(null)}
-        />
-      )}
-
-      {batchPreview && batchPickedFeature && !liveSelectedProposal && (
+      {hasBatchPickedCard && batchPreview && batchPickedFeature && (
         <div
-          className="absolute bottom-10 left-3 sm:left-4 z-30 w-[290px] bg-white/95 backdrop-blur-sm border border-emerald-300 rounded-xl shadow-lg px-3 py-2.5 text-xs text-[#0f241f]"
+          className={`ui-pop-in absolute bottom-10 ${leftClearCls} z-30 w-[290px] bg-white border border-emerald-300 rounded-2xl shadow-lg px-3 py-2.5 text-xs text-[#1e293b] transition-[left] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]`}
           onMouseEnter={(e) => e.stopPropagation()}
           onMouseMove={(e) => e.stopPropagation()}
         >
@@ -2505,43 +3716,20 @@ export const MainMap: React.FC = () => {
             <button
               type="button"
               onClick={() => setBatchPickedFeature(null)}
-              className="p-0.5 rounded hover:bg-[#edf4f2] text-[#475e58]"
+              className="p-0.5 rounded hover:bg-[#f1f5f9] text-[#334155]"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
-          <p className="text-[13px] font-bold">{batchPickedFeature.name}</p>
-          <p className="text-[11px] text-[#475e58] mt-0.5">
-            Bảng: <span className="font-mono text-[#0f241f]">{batchPreview.meta.source_table}</span>
+          <p className="text-[13px] font-semibold">{batchPickedFeature.name}</p>
+          <p className="text-[11px] text-[#334155] mt-0.5">
+            Bảng: <span className="font-mono text-[#1e293b]">{batchPreview.meta.source_table}</span>
             {batchPickedFeature.maXa ? ` · Mã xã: ${batchPickedFeature.maXa}` : ''}
           </p>
         </div>
       )}
 
-      {visibleOutsideNotice && (
-        <div
-          className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-30 bg-[#0f241f]/90 text-white px-3.5 py-2 rounded-lg shadow-md text-xs font-medium ${
-            isPlaceEditMode ? 'top-20' : 'top-4'
-          }`}
-        >
-          {visibleOutsideNotice}
-        </div>
-      )}
-
-      {webglError && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-40 max-w-md bg-amber-50 border border-amber-300 text-amber-950 px-3.5 py-2.5 rounded-xl shadow-lg text-xs flex items-start gap-2">
-          <span className="flex-1">{webglError}</span>
-          <button
-            type="button"
-            onClick={() => setWebglError(null)}
-            className="p-0.5 rounded hover:bg-amber-200"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
-      {moduleMode === 'places' && placeTableLayer && authToken && (
+      {hasPlaceListDrawer && placeTableLayer && (
         <PlaceListDrawer
           key={placeTableLayer}
           layer={placeTableLayer}
@@ -2549,25 +3737,35 @@ export const MainMap: React.FC = () => {
         />
       )}
 
+      <div
+        className="absolute top-[142px] right-[17px] z-20"
+        onMouseEnter={(e) => e.stopPropagation()}
+        onMouseMove={(e) => e.stopPropagation()}
+      >
+        <CompassControl
+          ref={compassRef}
+          getBearing={() => mapRef.current?.getMap()?.getBearing() ?? 0}
+          setBearing={(b) => mapRef.current?.getMap()?.setBearing(b)}
+          resetNorth={handleFitBounds}
+        />
+      </div>
+
       {userRole === 'quan_tri' && (
         <div
-          className="pointer-events-none absolute top-[116px] right-2.5 z-20 bg-white/90 backdrop-blur-sm border border-[#d8e4e0] rounded-lg shadow-xs px-2 py-1 text-[10.5px] font-mono font-semibold text-[#0f241f] tabular-nums"
+          ref={zoomBadgeRef}
+          className="pointer-events-none absolute top-[181px] right-3 z-20 bg-white border border-slate-200 rounded-lg shadow-xs px-2 py-1 text-[11px] font-sans font-semibold text-slate-900 tabular-nums"
           title="Mức zoom bản đồ hiện tại"
         >
-          Z {zoomLevel.toFixed(1)}
+          Z 8.5
         </div>
       )}
-
-      <div className="pointer-events-none absolute bottom-2 left-3 sm:left-4 z-20 bg-white/90 backdrop-blur-sm border border-[#d8e4e0] rounded-lg shadow-xs px-2.5 py-1 text-[11px] font-semibold text-[#0f766e] tracking-tight">
-        WGS84 · EPSG:4326
-      </div>
 
       <MapGL
         ref={mapRef}
         initialViewState={INITIAL_VIEW_STATE}
         mapStyle={BASE_MAP_STYLE}
         maxZoom={19.5}
-        maxPitch={isTerrain3D ? 82 : 0}
+        maxPitch={isTerrain3D ? 68 : 0}
         touchPitch={isTerrain3D}
         interactiveLayerIds={interactiveLayers}
         onLoad={handleMapLoad}
@@ -2577,16 +3775,20 @@ export const MainMap: React.FC = () => {
             setWebglError('Thiết bị này gặp lỗi WebGL khi dựng 3D. Hãy thử tắt 3D hoặc bật Tăng tốc phần cứng trong trình duyệt.');
           }
         }}
-        onZoom={(e) => syncZoom(e.viewState.zoom)}
-        onMoveEnd={syncMapBounds}
+        onZoom={(e) => updateZoomBadge(e.viewState.zoom)}
+        onZoomEnd={(e) => syncZoom(e.viewState.zoom)}
+        onMove={(e) => updateCompassBearing(e.viewState.bearing)}
+        onMoveEnd={() => {
+          if (proposalMode === 'reshape_line') syncMapBounds();
+        }}
         onMouseMove={handleMouseMove}
         onMouseLeave={handleMouseLeave}
         onClick={handleClick}
         style={{ width: '100%', height: '100%' }}
       >
-        <NavigationControl key={isTerrain3D ? 'nav-3d' : 'nav-2d'} position="top-right" visualizePitch={isTerrain3D} />
+        <NavigationControl key={isTerrain3D ? 'nav-3d' : 'nav-2d'} position="top-right" showCompass={false} />
 
-        {/* Nguồn 'terrain-dem' (dùng chung cho 3D Terrain và Hillshade) được quản lý nguyên tử trong useEffect phía trên. */}
+        {/* Hai nguồn DEM 'terrain-dem' (3D) và 'terrain-hillshade-src' (Đổ bóng) được quản lý tách biệt trong useEffect phía trên. */}
 
         {/* 3 nhóm lớp phủ raster đã chuẩn hóa (lazy-mount theo lớp đang chọn) */}
         {activeRasterLayer === 'elevation_bands' && (
@@ -2640,7 +3842,7 @@ export const MainMap: React.FC = () => {
             id="forest-src"
             type="raster"
             tiles={[
-              absApiUrl(`/tiles/forest-range/${comparePair.from}/${comparePair.to}/{z}/{x}/{y}.png?show=${forestChangeFilter}&v=8`)
+              absApiUrl(`/tiles/forest-range/${comparePair.from}/${comparePair.to}/{z}/{x}/{y}.png?show=${forestChangeFilter}&v=9`)
             ]}
             tileSize={256}
             minzoom={7}
@@ -2652,7 +3854,7 @@ export const MainMap: React.FC = () => {
               type="raster"
               beforeId="raster-top-anchor"
               paint={{
-                'raster-opacity': rasterOpacity,
+                'raster-opacity': isIsolatingZone ? 0 : rasterOpacity,
                 'raster-resampling': 'nearest',
                 'raster-fade-duration': 0
               }}
@@ -2706,7 +3908,7 @@ export const MainMap: React.FC = () => {
                 'symbol-placement': 'point',
                 'text-field': ['concat', ['to-string', ['get', 'elev']], ' m'],
                 'text-font': ['Noto Sans Bold'],
-                'text-size': ['interpolate', ['linear'], ['zoom'], 9, 9.5, 13, 12],
+                'text-size': ['interpolate', ['linear'], ['zoom'], 9, 11, 13, 13],
                 'text-padding': 8,
                 'text-allow-overlap': false,
                 'text-pitch-alignment': 'viewport',
@@ -2715,8 +3917,8 @@ export const MainMap: React.FC = () => {
               paint={{
                 'text-color': baseMapKind === 'satellite' ? '#fef08a' : '#451a03',
                 'text-halo-color': baseMapKind === 'satellite' ? '#1c1917' : '#ffffff',
-                'text-halo-width': 1.8,
-                'text-halo-blur': 0.4
+                'text-halo-width': 2.0,
+                'text-halo-blur': 0.2
               }}
             />
           </Source>
@@ -2737,7 +3939,7 @@ export const MainMap: React.FC = () => {
             beforeId="communes-top-anchor"
             layout={{ visibility: showCommuneBorders ? 'visible' : 'none' }}
             paint={{
-              'fill-color': '#0d9488',
+              'fill-color': '#10b981',
               'fill-opacity': [
                 'case',
                 ['boolean', ['feature-state', 'hover'], false],
@@ -2777,13 +3979,13 @@ export const MainMap: React.FC = () => {
             id="commune-labels-layer"
             type="symbol"
             source-layer="commune_labels"
-            beforeId="communes-top-anchor"
+            beforeId="place-labels-top-anchor"
             minzoom={7.5}
             layout={{
               visibility: showCommuneBorders ? 'visible' : 'none',
               'text-field': ['get', 'ten_xa'],
               'text-font': ['Noto Sans Bold'],
-              'text-size': ['interpolate', ['linear'], ['zoom'], 7.5, 9.5, 10, 11.5, 13, 13.5],
+              'text-size': ['interpolate', ['linear'], ['zoom'], 7.5, 11, 10, 12.5, 13, 14],
               'text-max-width': 8,
               'text-padding': 4,
               'text-allow-overlap': false,
@@ -2795,11 +3997,11 @@ export const MainMap: React.FC = () => {
                 'case',
                 ['==', ['get', 'ma_xa'], selectedCommuneId || ''],
                 baseMapKind === 'satellite' ? '#fde047' : '#b45309',
-                baseMapKind === 'satellite' ? '#f8fafc' : '#0f241f'
+                baseMapKind === 'satellite' ? '#f8fafc' : '#0f172a'
               ],
               'text-halo-color': baseMapKind === 'satellite' ? '#0f172a' : '#ffffff',
-              'text-halo-width': 1.8,
-              'text-halo-blur': 0.5
+              'text-halo-width': 2.2,
+              'text-halo-blur': 0.2
             }}
           />
         </Source>
@@ -2839,7 +4041,7 @@ export const MainMap: React.FC = () => {
               beforeId="place-lines-top-anchor"
               layout={{ 'line-join': 'round', 'line-cap': 'round' }}
               paint={{
-                'line-color': baseMapKind === 'satellite' ? '#fde047' : '#0f766e',
+                'line-color': baseMapKind === 'satellite' ? '#fde047' : '#059669',
                 'line-width': 2.2,
                 'line-opacity': 0.96
               }}
@@ -2847,12 +4049,13 @@ export const MainMap: React.FC = () => {
           </Source>
         )}
 
-        {moduleMode === 'places' && activePlaceGroups.map((group) => {
+        {visiblePlaceGroups.map((group) => {
           const meta = PLACE_LAYER_META[group];
           const maXaQuery = selectedCommuneId ? `&ma_xa=${encodeURIComponent(selectedCommuneId)}` : '';
           // Highlight trực tiếp trên cùng vector source (place-src-${group}) để trùng khít 0px ở mọi mức zoom.
-          const hoveredGroupId = activeHoveredPlaceTarget?.source_table === group ? activeHoveredPlaceTarget.id : -1;
-          const selectedGroupId = selectedPlaceTarget?.source_table === group ? selectedPlaceTarget.id : -1;
+          const isPlacesMode = moduleMode === 'places';
+          const hoveredGroupId = isPlacesMode && activeHoveredPlaceTarget?.source_table === group ? activeHoveredPlaceTarget.id : -1;
+          const selectedGroupId = isPlacesMode && selectedPlaceTarget?.source_table === group ? selectedPlaceTarget.id : -1;
           return (
             <Source
               key={group}
@@ -2935,7 +4138,7 @@ export const MainMap: React.FC = () => {
                     'symbol-spacing': 300,
                     'text-field': ['get', 'ten'],
                     'text-font': ['Noto Sans Bold'],
-                    'text-size': ['interpolate', ['linear'], ['zoom'], 11, 10, 14, 12],
+                    'text-size': ['interpolate', ['linear'], ['zoom'], 11, 11.5, 14, 13],
                     'text-pitch-alignment': 'viewport',
                     'text-rotation-alignment': 'map',
                     'text-max-angle': 35
@@ -2943,8 +4146,8 @@ export const MainMap: React.FC = () => {
                   paint={{
                     'text-color': meta.textColor,
                     'text-halo-color': meta.haloColor,
-                    'text-halo-width': 1.4,
-                    'text-halo-blur': 0.3
+                    'text-halo-width': 1.9,
+                    'text-halo-blur': 0.2
                   }}
                 />
               )}
@@ -3007,7 +4210,7 @@ export const MainMap: React.FC = () => {
                   layout={{
                     'text-field': ['get', 'ten'],
                     'text-font': ['Noto Sans Bold'],
-                    'text-size': ['interpolate', ['linear'], ['zoom'], 11, 10, 14, 12],
+                    'text-size': ['interpolate', ['linear'], ['zoom'], 11, 11.5, 14, 13],
                     'text-offset': [0, -0.75],
                     'text-anchor': 'bottom',
                     'text-max-width': 9,
@@ -3017,8 +4220,8 @@ export const MainMap: React.FC = () => {
                   paint={{
                     'text-color': meta.textColor,
                     'text-halo-color': meta.haloColor,
-                    'text-halo-width': 1.4,
-                    'text-halo-blur': 0.3
+                    'text-halo-width': 1.9,
+                    'text-halo-blur': 0.2
                   }}
                 />
               )}
@@ -3033,7 +4236,7 @@ export const MainMap: React.FC = () => {
               type="fill"
               paint={{
                 'fill-color': visibleSelectedZone.kind === 'loss' ? '#ef4444' : '#06b6d4',
-                'fill-opacity': 0.28
+                'fill-opacity': isIsolatingZone ? 0.36 : 0.28
               }}
             />
             <Layer
@@ -3047,74 +4250,138 @@ export const MainMap: React.FC = () => {
           </Source>
         )}
 
-        {visibleSelectedZone && (
-          <Popup
-            longitude={visibleSelectedZone.lng}
-            latitude={visibleSelectedZone.lat}
-            anchor="bottom"
-            offset={10}
-            closeButton={false}
-            closeOnClick={false}
-            maxWidth="280px"
-            className="webgis-popup"
-            onClose={() => setSelectedZone(null)}
-          >
-            <div className="min-w-[235px] text-xs text-[#0f241f]">
-              <div
-                className={`px-3 py-2 border-b flex items-center justify-between gap-2 ${
-                  visibleSelectedZone.kind === 'loss'
-                    ? 'bg-red-50 border-red-100'
-                    : 'bg-cyan-50 border-cyan-100'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 font-bold min-w-0">
-                  <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: visibleSelectedZone.kind === 'loss' ? '#dc2626' : '#0891b2' }}
-                  />
-                  <span className="truncate">
-                    {visibleSelectedZone.kind === 'loss'
-                      ? visibleSelectedZone.mode === 'cumulative'
-                        ? 'Rừng mất tích lũy'
-                        : 'Khoảnh rừng bị mất'
-                      : visibleSelectedZone.mode === 'cumulative'
-                        ? 'Rừng bổ sung tích lũy'
-                        : 'Khoảnh rừng bổ sung'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedZone(null)}
-                  title="Đóng"
-                  className="p-0.5 rounded-md text-[#475e58] hover:text-[#0f241f] hover:bg-white/80 transition-colors shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <div className="p-3 space-y-2">
-                <div className="flex items-center justify-between gap-3 text-[11px]">
-                  <span className="text-[#475e58]">Giai đoạn</span>
-                  <span className="px-2 py-0.5 rounded-md bg-[#f4f8f7] border border-[#d8e4e0] font-semibold text-[#0f241f] tabular-nums">
-                    {visibleSelectedZone.from} → {visibleSelectedZone.to}
-                  </span>
-                </div>
-
-                <div className="pt-1.5 border-t border-[#edf4f2] flex items-baseline justify-between gap-3">
-                  <span className="text-[11px] text-[#475e58]">Diện tích</span>
-                  <div className="text-right tabular-nums">
-                    <strong className={`text-sm font-bold ${visibleSelectedZone.kind === 'loss' ? 'text-red-700' : 'text-cyan-700'}`}>
-                      {visibleSelectedZone.areaHa.toLocaleString('vi-VN')} ha
-                    </strong>
-                    <span className="block text-[10.5px] text-[#475e58]">
-                      ({Math.round(visibleSelectedZone.areaHa * 10000).toLocaleString('vi-VN')} m²)
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </Popup>
+        {bufferCircleGeoJson && (
+          <Source id="forest-buffer-src" type="geojson" data={bufferCircleGeoJson}>
+            <Layer
+              id="forest-buffer-fill"
+              type="fill"
+              filter={['==', ['geometry-type'], 'Polygon']}
+              paint={{
+                'fill-color': '#059669',
+                'fill-opacity': 0.08
+              }}
+            />
+            <Layer
+              id="forest-buffer-outline"
+              type="line"
+              filter={['==', ['geometry-type'], 'Polygon']}
+              paint={{
+                'line-color': '#059669',
+                'line-width': 2,
+                'line-dasharray': [3, 2]
+              }}
+            />
+            <Layer
+              id="forest-buffer-center"
+              type="circle"
+              filter={['==', ['geometry-type'], 'Point']}
+              paint={{
+                'circle-radius': 4.5,
+                'circle-color': '#059669',
+                'circle-stroke-width': 2,
+                'circle-stroke-color': '#ffffff',
+                'circle-pitch-alignment': 'viewport'
+              }}
+            />
+          </Source>
         )}
+
+        {highlightedBufferGeoJson && (
+          <Source id="buffer-highlight-src" type="geojson" data={highlightedBufferGeoJson}>
+            <Layer
+              id="buffer-highlight-line-casing"
+              type="line"
+              filter={['in', ['geometry-type'], ['literal', ['LineString', 'MultiLineString']]]}
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+              paint={{
+                'line-color': '#ffffff',
+                'line-width': 6
+              }}
+            />
+            <Layer
+              id="buffer-highlight-line"
+              type="line"
+              filter={['in', ['geometry-type'], ['literal', ['LineString', 'MultiLineString']]]}
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+              paint={{
+                'line-color': '#f59e0b',
+                'line-width': 3.5
+              }}
+            />
+            <Layer
+              id="buffer-highlight-point-halo"
+              type="circle"
+              filter={['in', ['geometry-type'], ['literal', ['Point', 'MultiPoint']]]}
+              paint={{
+                'circle-radius': 11,
+                'circle-color': '#f59e0b',
+                'circle-opacity': 0.32,
+                'circle-pitch-alignment': 'viewport'
+              }}
+            />
+            <Layer
+              id="buffer-highlight-point"
+              type="circle"
+              filter={['in', ['geometry-type'], ['literal', ['Point', 'MultiPoint']]]}
+              paint={{
+                'circle-radius': 6,
+                'circle-color': '#f59e0b',
+                'circle-stroke-width': 2,
+                'circle-stroke-color': '#ffffff',
+                'circle-pitch-alignment': 'viewport'
+              }}
+            />
+          </Source>
+        )}
+
+        {visibleSelectedZone && bufferRadiusKm > 0 && highlightedBufferPlace && (
+          <Marker
+            longitude={highlightedBufferPlace.lng}
+            latitude={highlightedBufferPlace.lat}
+            anchor="bottom"
+            offset={[0, -10]}
+            style={{ zIndex: 4, pointerEvents: 'none' }}
+          >
+            <div className="px-2 py-0.5 rounded-md bg-amber-600 border border-white text-white shadow-md text-[11px] font-medium whitespace-nowrap">
+              {highlightedBufferPlace.name} · <span className="tabular-nums opacity-95">{formatBufferDistanceVi(highlightedBufferPlace.distance_m)}</span>
+            </div>
+          </Marker>
+        )}
+
+        {showHotspotMarkers && forestHotspots.map((hs) => {
+          const isSelected = Boolean(
+            visibleSelectedZone
+            && Math.abs(visibleSelectedZone.lng - hs.lng) < 0.0002
+            && Math.abs(visibleSelectedZone.lat - hs.lat) < 0.0002
+          );
+          if (isIsolatingZone && !isSelected) return null;
+          const isGain = hs.kind === 'gain';
+          const bg = isGain ? '#0891b2' : '#dc2626';
+          return (
+            <Marker
+              key={`hotspot-${hs.id}`}
+              longitude={hs.lng}
+              latitude={hs.lat}
+              anchor="center"
+              style={{ zIndex: isSelected ? 3 : 2 }}
+            >
+              <button
+                type="button"
+                title={`#${hs.rank} · ${isGain ? '+' : '-'}${hs.area_ha.toLocaleString('vi-VN')} ha · ${hs.ten_xa}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleSelectHotspot(hs);
+                }}
+                className={`rounded-full border-2 border-white text-white font-semibold flex items-center justify-center shadow-lg transition-transform hover:scale-115 tabular-nums ${
+                  isSelected ? 'w-7 h-7 text-xs ring-2 ring-[#0f172a]' : 'w-6 h-6 text-[11px]'
+                }`}
+                style={{ backgroundColor: bg }}
+              >
+                {hs.rank}
+              </button>
+            </Marker>
+          );
+        })}
 
         {showInspectedPin && visibleInspectedPoint && (
           <Marker
@@ -3172,6 +4439,71 @@ export const MainMap: React.FC = () => {
               }}
             />
             <Layer
+              id="profile-extremes-circle"
+              type="circle"
+              filter={['==', ['get', 'kind'], 'profile_extreme']}
+              paint={{
+                'circle-radius': 5,
+                'circle-color': ['get', 'color'],
+                'circle-stroke-width': 2,
+                'circle-stroke-color': '#ffffff',
+                'circle-pitch-alignment': 'viewport'
+              }}
+            />
+            <Layer
+              id="profile-vertices-circle"
+              type="circle"
+              filter={['==', ['get', 'kind'], 'profile_vertex']}
+              paint={{
+                'circle-radius': 10,
+                'circle-color': '#d97706',
+                'circle-stroke-width': 2,
+                'circle-stroke-color': '#ffffff',
+                'circle-pitch-alignment': 'viewport'
+              }}
+            />
+            <Layer
+              id="profile-vertices-label"
+              type="symbol"
+              filter={['==', ['get', 'kind'], 'profile_vertex']}
+              layout={{
+                'text-field': ['get', 'label'],
+                'text-font': ['Noto Sans Bold'],
+                'text-size': 11,
+                'text-allow-overlap': true,
+                'text-ignore-placement': true,
+                'text-pitch-alignment': 'viewport'
+              }}
+              paint={{
+                'text-color': '#ffffff'
+              }}
+            />
+            <Layer
+              id="profile-extremes-label"
+              type="symbol"
+              filter={['==', ['get', 'kind'], 'profile_extreme']}
+              layout={{
+                'text-field': ['get', 'label'],
+                'text-font': ['Noto Sans Bold'],
+                'text-size': 11,
+                'text-offset': [
+                  'case',
+                  ['boolean', ['get', 'nearVertex'], false],
+                  ['literal', [0, -2.1]],
+                  ['literal', [0, -1.1]]
+                ],
+                'text-anchor': 'bottom',
+                'text-allow-overlap': true,
+                'text-ignore-placement': true,
+                'text-pitch-alignment': 'viewport'
+              }}
+              paint={{
+                'text-color': ['get', 'color'],
+                'text-halo-color': '#ffffff',
+                'text-halo-width': 2.4
+              }}
+            />
+            <Layer
               id="measure-label"
               type="symbol"
               filter={['==', ['get', 'kind'], 'measure_label']}
@@ -3186,9 +4518,44 @@ export const MainMap: React.FC = () => {
                 'text-pitch-alignment': 'viewport'
               }}
               paint={{
-                'text-color': '#0f241f',
+                'text-color': '#0f172a',
                 'text-halo-color': '#ffffff',
                 'text-halo-width': 2
+              }}
+            />
+          </Source>
+        )}
+
+        {profileHoverGeoJson && (
+          <Source id="profile-hover-src" type="geojson" data={profileHoverGeoJson}>
+            <Layer
+              id="profile-hover-circle"
+              type="circle"
+              paint={{
+                'circle-radius': 6.5,
+                'circle-color': '#f59e0b',
+                'circle-stroke-width': 2.5,
+                'circle-stroke-color': '#ffffff',
+                'circle-pitch-alignment': 'viewport'
+              }}
+            />
+            <Layer
+              id="profile-hover-label"
+              type="symbol"
+              layout={{
+                'text-field': ['get', 'label'],
+                'text-font': ['Noto Sans Bold'],
+                'text-size': 11,
+                'text-offset': [0, -1.2],
+                'text-anchor': 'bottom',
+                'text-allow-overlap': true,
+                'text-ignore-placement': true,
+                'text-pitch-alignment': 'viewport'
+              }}
+              paint={{
+                'text-color': '#0f172a',
+                'text-halo-color': '#ffffff',
+                'text-halo-width': 2.6
               }}
             />
           </Source>
@@ -3457,7 +4824,7 @@ export const MainMap: React.FC = () => {
               ]}
               layout={{ 'line-join': 'round', 'line-cap': 'round' }}
               paint={{
-                'line-color': ['match', ['get', 'kind'], 'reshape', '#f97316', '#0f766e'],
+                'line-color': ['match', ['get', 'kind'], 'reshape', '#f97316', '#059669'],
                 'line-width': 5,
                 'line-opacity': 0.95
               }}
@@ -3497,16 +4864,39 @@ export const MainMap: React.FC = () => {
               type="circle"
               filter={['==', ['geometry-type'], 'Point']}
               paint={{
-                'circle-radius': ['match', ['get', 'kind'], 'vertex', 4.5, 'origin', 5, 7.5],
+                'circle-radius': [
+                  'match',
+                  ['get', 'kind'],
+                  'base_vertex', 3.5,
+                  'endpoint', 5.5,
+                  'endpoint_active', 6.5,
+                  'vertex', 4.5,
+                  'origin', 5,
+                  7.5
+                ],
                 'circle-color': [
                   'match',
                   ['get', 'kind'],
+                  'base_vertex', '#ffffff',
+                  'endpoint', '#059669',
+                  'endpoint_active', '#10b981',
                   'cut', '#ef4444',
                   'origin', '#64748b',
                   '#f59e0b'
                 ],
-                'circle-stroke-width': 2,
-                'circle-stroke-color': '#ffffff',
+                'circle-stroke-width': [
+                  'match',
+                  ['get', 'kind'],
+                  'base_vertex', 1.8,
+                  'endpoint_active', 2.2,
+                  2
+                ],
+                'circle-stroke-color': [
+                  'match',
+                  ['get', 'kind'],
+                  'base_vertex', '#059669',
+                  '#ffffff'
+                ],
                 'circle-pitch-alignment': 'viewport'
               }}
             />

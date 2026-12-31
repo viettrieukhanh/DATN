@@ -24,6 +24,15 @@ import {
 
 const POINT_TABLES: PlaceGroup[] = ['dan_cu', 'hanh_chinh', 'kx_diem', 'sv_diem', 'tv_diem'];
 const LINE_TABLES: PlaceGroup[] = ['kx_tuyen', 'tv_tuyen'];
+const PLACE_NAME_PLACEHOLDERS: Record<PlaceGroup, string> = {
+  dan_cu: 'VD: Xóm Tân Thành',
+  hanh_chinh: 'VD: UBND xã Tân Cương',
+  kx_diem: 'VD: Đồi Chè Tân Cương',
+  sv_diem: 'VD: Vườn quốc gia Tam Đảo',
+  tv_diem: 'VD: Hồ Núi Cốc',
+  kx_tuyen: 'VD: Đèo Bông Lau',
+  tv_tuyen: 'VD: Suối Cát'
+};
 
 interface LineToolAppliedMeta {
   kind?: LineEditKind;
@@ -70,7 +79,7 @@ function fmtLength(m: number): string {
 }
 
 /**
- * Thẻ xem chi tiết địa danh và gửi yêu cầu Thêm / Sửa (kèm Cắt, Tách, Nối dài, Gộp tuyến) / Xóa.
+ * Thẻ xem chi tiết địa danh và gửi yêu cầu Thêm / Sửa (kèm Cắt, Tách, Nối đỉnh, Gộp tuyến) / Xóa.
  * Mọi thao tác đều chỉ ghi vào bảng đề xuất (không sửa trực tiếp 7 bảng gốc).
  */
 export const PlaceProposalModal: React.FC<PlaceProposalModalProps> = ({
@@ -267,18 +276,18 @@ export const PlaceProposalModal: React.FC<PlaceProposalModalProps> = ({
 
   return (
     <div
-      className="absolute bottom-8 right-3 sm:right-4 z-30 w-[330px] sm:w-[365px] max-h-[78vh] flex flex-col bg-white/95 backdrop-blur-sm border border-[#d8e4e0] rounded-xl shadow-xl text-xs text-[#0f241f] overflow-hidden"
+      className="ui-pop-in absolute bottom-8 right-3 sm:right-4 z-30 w-[330px] sm:w-[365px] max-h-[78vh] flex flex-col bg-white border border-slate-200 rounded-xl shadow-xl text-xs text-[#1e293b] overflow-hidden"
       onMouseEnter={(e) => e.stopPropagation()}
       onMouseMove={(e) => e.stopPropagation()}
     >
-      <div className="flex items-center justify-between px-3 py-2.5 bg-[#edf4f2] border-b border-[#d8e4e0]">
+      <div className="flex items-center justify-between px-3 py-2.5 bg-[#f1f5f9] border-b border-[#e6ebf1]">
         <div className="flex items-center gap-2 min-w-0">
           {isAdd ? (
-            <PlusCircle className="w-4 h-4 text-[#0f766e] shrink-0" />
+            <PlusCircle className="w-4 h-4 text-[#059669] shrink-0" />
           ) : (
-            <MapPin className="w-4 h-4 text-[#0f766e] shrink-0" />
+            <MapPin className="w-4 h-4 text-[#059669] shrink-0" />
           )}
-          <span className="font-bold truncate">
+          <span className="font-semibold truncate">
             {isEditingProposal && editingProposal
               ? `Chỉnh sửa đề xuất #${editingProposal.id}`
               : mode === 'add_point'
@@ -292,7 +301,7 @@ export const PlaceProposalModal: React.FC<PlaceProposalModalProps> = ({
           type="button"
           onClick={onClose}
           title="Đóng"
-          className="p-1 rounded hover:bg-[#d8e4e0] text-[#475e58]"
+          className="p-1 rounded hover:bg-[#e2e8f0] text-[#334155]"
         >
           <X className="w-4 h-4" />
         </button>
@@ -300,9 +309,9 @@ export const PlaceProposalModal: React.FC<PlaceProposalModalProps> = ({
 
       <form onSubmit={handleSubmit} className="p-3 overflow-y-auto space-y-2.5">
         {!isAdd && (isEditingProposal ? editingProposal : feature) && (
-          <div className="text-[11px] text-[#475e58] bg-[#f4f8f7] rounded-lg px-2.5 py-1.5 border border-[#d8e4e0] flex items-center justify-between gap-2">
+          <div className="text-[11px] text-[#334155] bg-[#f8fafc] rounded-lg px-2.5 py-1.5 border border-[#e6ebf1] flex items-center justify-between gap-2">
             <span>
-              Bảng: <strong className="font-mono text-[#0f241f]">{sourceTable}</strong>
+              Bảng: <strong className="font-mono text-[#1e293b]">{sourceTable}</strong>
             </span>
             <span className="truncate">
               {isEditingProposal && editingProposal
@@ -314,15 +323,15 @@ export const PlaceProposalModal: React.FC<PlaceProposalModalProps> = ({
 
         {isAdd && (
           <div>
-            <label className="block text-[11px] font-semibold text-[#475e58] mb-1">Lớp địa danh đích</label>
+            <label className="block text-[11px] font-semibold text-[#334155] mb-1">Lớp địa danh đích</label>
             <select
               value={sourceTable}
               onChange={(e) => setSourceTable(e.target.value as PlaceGroup)}
-              className="w-full h-8 px-2 rounded-lg border border-[#d8e4e0] bg-white text-xs"
+              className="w-full h-8 px-2 rounded-lg border border-[#e6ebf1] bg-white text-xs"
             >
               {(mode === 'add_line' ? LINE_TABLES : POINT_TABLES).map((tbl) => (
                 <option key={tbl} value={tbl}>
-                  {PLACE_LAYER_META[tbl].label} ({tbl})
+                  {PLACE_LAYER_META[tbl].label}
                 </option>
               ))}
             </select>
@@ -336,8 +345,8 @@ export const PlaceProposalModal: React.FC<PlaceProposalModalProps> = ({
               onClick={() => onChangeAction('sua')}
               className={`h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 ${
                 action === 'sua'
-                  ? 'bg-[#0f766e] text-white border-[#0f766e]'
-                  : 'bg-white text-[#475e58] border-[#d8e4e0] hover:bg-[#f4f8f7]'
+                  ? 'bg-[#047857] text-white border-[#047857]'
+                  : 'bg-white text-[#334155] border-[#e6ebf1] hover:bg-[#f8fafc]'
               }`}
             >
               <Edit3 className="w-3.5 h-3.5" /> Đề xuất sửa
@@ -348,7 +357,7 @@ export const PlaceProposalModal: React.FC<PlaceProposalModalProps> = ({
               className={`h-8 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 ${
                 action === 'xoa'
                   ? 'bg-red-600 text-white border-red-600'
-                  : 'bg-white text-[#475e58] border-[#d8e4e0] hover:bg-red-50'
+                  : 'bg-white text-[#334155] border-[#e6ebf1] hover:bg-red-50'
               }`}
             >
               <Trash2 className="w-3.5 h-3.5" /> Đề xuất xóa
@@ -361,7 +370,7 @@ export const PlaceProposalModal: React.FC<PlaceProposalModalProps> = ({
             Đã xác nhận <strong>{editStepCount}</strong> bước sửa hình học · Tổng:{' '}
             <strong>{fmtLength(measureLineMeters(effectiveGeometry))}</strong>
             {appliedLineMeta.tenDoan2 && (
-              <span className="block text-[10.5px] mt-0.5">
+              <span className="block text-[11px] mt-0.5">
                 Tên đoạn 2: <strong>{appliedLineMeta.tenDoan2}</strong>
               </span>
             )}
@@ -383,13 +392,13 @@ export const PlaceProposalModal: React.FC<PlaceProposalModalProps> = ({
         )}
 
         {!isAdd && !isLine && activePointCoords && (
-          <div className="text-[11px] bg-[#f4f8f7] border border-[#d8e4e0] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2">
+          <div className="text-[11px] bg-[#f8fafc] border border-[#e6ebf1] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2">
             <span className="font-mono">
               {activePointCoords[1].toFixed(6)}, {activePointCoords[0].toFixed(6)}
               {draftPoint && <strong className="text-amber-700 ml-1">(mới)</strong>}
             </span>
             {canEdit && action !== 'xoa' && (
-              <span className="text-[10.5px] text-[#475e58] shrink-0">Bấm Dời vị trí để kéo</span>
+              <span className="text-[11px] text-[#334155] shrink-0">Bấm Dời vị trí để kéo</span>
             )}
           </div>
         )}
@@ -398,7 +407,7 @@ export const PlaceProposalModal: React.FC<PlaceProposalModalProps> = ({
         {action !== 'xoa' && (
           <div className="space-y-2">
             <div>
-              <label className="block text-[11px] font-medium text-[#475e58] mb-0.5">
+              <label className="block text-[11px] font-medium text-[#334155] mb-0.5">
                 Tên địa danh {action === 'them' && <span className="text-red-500">*</span>}
               </label>
               <input
@@ -406,51 +415,51 @@ export const PlaceProposalModal: React.FC<PlaceProposalModalProps> = ({
                 disabled={!canEdit}
                 value={tenDiaDanh}
                 onChange={(e) => setTenDiaDanh(e.target.value)}
-                placeholder="VD: Xóm Tân Thành"
-                className="w-full h-8 px-2.5 rounded-lg border border-[#d8e4e0] bg-white disabled:bg-[#f4f8f7] text-xs"
+                placeholder={PLACE_NAME_PLACEHOLDERS[sourceTable]}
+                className="w-full h-8 px-2.5 rounded-lg border border-[#e6ebf1] bg-white disabled:bg-[#f8fafc] text-xs"
               />
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-[11px] font-medium text-[#475e58] mb-0.5">Danh từ chung</label>
+                <label className="block text-[11px] font-medium text-[#334155] mb-0.5">Danh từ chung</label>
                 <input
                   type="text"
                   disabled={!canEdit}
                   value={danhTuChung}
                   onChange={(e) => setDanhTuChung(e.target.value)}
-                  className="w-full h-8 px-2 rounded-lg border border-[#d8e4e0] bg-white disabled:bg-[#f4f8f7] text-xs"
+                  className="w-full h-8 px-2 rounded-lg border border-[#e6ebf1] bg-white disabled:bg-[#f8fafc] text-xs"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-[#475e58] mb-0.5">Danh từ riêng</label>
+                <label className="block text-[11px] font-medium text-[#334155] mb-0.5">Danh từ riêng</label>
                 <input
                   type="text"
                   disabled={!canEdit}
                   value={danhTuRieng}
                   onChange={(e) => setDanhTuRieng(e.target.value)}
-                  className="w-full h-8 px-2 rounded-lg border border-[#d8e4e0] bg-white disabled:bg-[#f4f8f7] text-xs"
+                  className="w-full h-8 px-2 rounded-lg border border-[#e6ebf1] bg-white disabled:bg-[#f8fafc] text-xs"
                 />
               </div>
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-[11px] font-medium text-[#475e58] mb-0.5">Nhóm đối tượng</label>
+                <label className="block text-[11px] font-medium text-[#334155] mb-0.5">Nhóm đối tượng</label>
                 <input
                   type="text"
                   disabled={!canEdit}
                   value={nhomDoiTuong}
                   onChange={(e) => setNhomDoiTuong(e.target.value)}
-                  className="w-full h-8 px-2 rounded-lg border border-[#d8e4e0] bg-white disabled:bg-[#f4f8f7] text-xs"
+                  className="w-full h-8 px-2 rounded-lg border border-[#e6ebf1] bg-white disabled:bg-[#f8fafc] text-xs"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-[#475e58] mb-0.5">Mã đối tượng</label>
+                <label className="block text-[11px] font-medium text-[#334155] mb-0.5">Mã đối tượng</label>
                 <input
                   type="text"
                   disabled={!canEdit}
                   value={maDoiTuong}
                   onChange={(e) => setMaDoiTuong(e.target.value)}
-                  className="w-full h-8 px-2 rounded-lg border border-[#d8e4e0] bg-white disabled:bg-[#f4f8f7] text-xs"
+                  className="w-full h-8 px-2 rounded-lg border border-[#e6ebf1] bg-white disabled:bg-[#f8fafc] text-xs"
                 />
               </div>
             </div>
@@ -460,7 +469,7 @@ export const PlaceProposalModal: React.FC<PlaceProposalModalProps> = ({
         {canEdit ? (
           <>
             <div>
-              <label className="block text-[11px] font-medium text-[#475e58] mb-0.5">
+              <label className="block text-[11px] font-medium text-[#334155] mb-0.5">
                 Lý do / Ghi chú gửi bên xử lý {action === 'xoa' && <span className="text-red-500">*</span>}
               </label>
               <textarea
@@ -468,7 +477,7 @@ export const PlaceProposalModal: React.FC<PlaceProposalModalProps> = ({
                 value={ghiChu}
                 onChange={(e) => setGhiChu(e.target.value)}
                 placeholder={action === 'xoa' ? 'Bắt buộc ghi rõ lý do đề xuất xóa...' : 'Mô tả ngắn nội dung cần hiệu chỉnh...'}
-                className="w-full px-2.5 py-1.5 rounded-lg border border-[#d8e4e0] bg-white text-xs resize-none"
+                className="w-full px-2.5 py-1.5 rounded-lg border border-[#e6ebf1] bg-white text-xs resize-none"
               />
             </div>
 
@@ -499,7 +508,7 @@ export const PlaceProposalModal: React.FC<PlaceProposalModalProps> = ({
               type="submit"
               disabled={!canSubmit || deleting}
               className={`w-full h-9 rounded-lg text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 transition-opacity disabled:opacity-45 ${
-                action === 'xoa' ? 'bg-red-600 hover:bg-red-700' : 'bg-[#0f766e] hover:opacity-90'
+                action === 'xoa' ? 'bg-red-600 hover:bg-red-700' : 'bg-[#059669] hover:opacity-90'
               }`}
             >
               <Send className="w-3.5 h-3.5" />
@@ -530,7 +539,7 @@ export const PlaceProposalModal: React.FC<PlaceProposalModalProps> = ({
                     type="button"
                     disabled={deleting}
                     onClick={() => setConfirmDelete(false)}
-                    className="px-3 h-8 rounded-lg border border-[#d8e4e0] bg-white hover:bg-[#edf4f2] text-[#475e58] text-[11px] font-medium disabled:opacity-50"
+                    className="px-3 h-8 rounded-lg border border-[#e6ebf1] bg-white hover:bg-[#f1f5f9] text-[#334155] text-[11px] font-medium disabled:opacity-50"
                   >
                     Hủy
                   </button>
@@ -549,7 +558,7 @@ export const PlaceProposalModal: React.FC<PlaceProposalModalProps> = ({
             )}
           </>
         ) : (
-          <p className="text-[11px] text-[#475e58] italic border-t border-[#d8e4e0] pt-2">
+          <p className="text-[11px] text-[#334155] italic border-t border-[#e6ebf1] pt-2">
             Chế độ chỉ xem ({ROLE_META[userRole].shortLabel}). Đăng nhập bằng tài khoản Địa chính để gửi đề xuất hiệu chỉnh.
           </p>
         )}

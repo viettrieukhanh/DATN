@@ -1,12 +1,13 @@
+const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const express = require('express');
 const { createPool } = require('./config/db');
+const { getTokenSecret } = require('./utils/authToken');
 const { createSessionHub, attachSessionWebSocket } = require('./utils/sessionWs');
 const {
   createCorsMiddleware,
   securityHeaders,
-  getConfiguredAdminKey,
   createRateLimiter
 } = require('./middlewares/security');
 const { createAttachAuthMiddleware } = require('./middlewares/auth');
@@ -36,8 +37,8 @@ const pool = createPool();
 const verifyKeyLimiter = createRateLimiter({
   name: 'verify-key',
   windowMs: 5 * 60 * 1000,
-  maxAttempts: 15,
-  message: 'Nhập sai quá nhiều lần. Vui lòng thử lại sau ít phút.'
+  maxAttempts: 5,
+  message: 'Nhập sai quá nhiều lần. Vui lòng thử lại sau 5 phút.'
 });
 const adminWriteLimiter = createRateLimiter({
   name: 'admin-write',
@@ -48,7 +49,7 @@ const adminWriteLimiter = createRateLimiter({
 const tileLimiter = createRateLimiter({
   name: 'tiles',
   windowMs: 60 * 1000,
-  maxAttempts: 600,
+  maxAttempts: 1500,
   message: 'Quá nhiều yêu cầu tải tile bản đồ. Vui lòng thử lại sau ít giây.'
 });
 const searchLimiter = createRateLimiter({
@@ -73,41 +74,61 @@ app.use(createAuthRouter({
   sessionHub
 }));
 
-// Phục vụ cổng nội bộ theo 3 đường dẫn (/admin, /xu-ly, /phe-duyet) & Static Tiles (/tiles/*)
+// Phục vụ cổng nội bộ (/admin, /xu-ly, /phe-duyet) từ bản build React (map/dist);
+// chỉ giữ manifest.json và fallback về admin/ cũ nếu map/dist chưa tồn tại.
+const frontendDistDir = path.join(__dirname, '../map/dist');
+const frontendIndexFile = path.join(frontendDistDir, 'index.html');
 const portalStaticDir = path.join(__dirname, '../admin');
-const portalEntryFile = path.join(__dirname, '../admin/index.html');
-for (const portalPath of ['/admin', '/xu-ly', '/phe-duyet']) {
-  app.use(portalPath, express.static(portalStaticDir));
-  app.get(portalPath, (req, res) => {
-    res.sendFile(portalEntryFile);
+const portalEntryFile = path.join(portalStaticDir, 'index.html');
+const portalStaticOpts = {
+  index: false,
+  setHeaders: (res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+  }
+};
+for (const portalPath of ['/admin', '/xu-ly', '/phe-duyet', '/kiem-lam']) {
+  app.get([portalPath, `${portalPath}/`], (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    if (fs.existsSync(frontendIndexFile)) {
+      return res.sendFile(frontendIndexFile);
+    }
+    if (fs.existsSync(portalEntryFile)) {
+      return res.sendFile(portalEntryFile);
+    }
+    return res.status(404).send('Portal build not found.');
   });
+  app.use(portalPath, express.static(portalStaticDir, portalStaticOpts));
 }
-app.use(createForestTilesRouter({ tileLimiter }));
+app.use(createForestTilesRouter({ pool, tileLimiter }));
 app.use(createContoursRouter({ pool, tileLimiter }));
 app.use(createVectorTilesRouter({ pool, tileLimiter }));
+// Cache dài hạn cho tile DEM tĩnh (đã gắn ?v=3 để ép làm mới khi sinh lại dữ liệu)
+app.use('/tiles/terrain', express.static(path.join(__dirname, '../tiles/terrain'), { maxAge: '7d', immutable: true }));
 app.use('/tiles', express.static(path.join(__dirname, '../tiles'), { maxAge: '1h' }));
 
-app.get('/', (req, res) => {
-  res.json({
-    name: 'WebGIS Thai Nguyen - Dia danh 1:25.000 & Giam sat Lop phu rung',
-    status: 'online',
-    version: '2.0.0-skeleton',
-    endpoints: {
-      health: '/health',
-      system_data_status: '/api/system/data-status',
-      map_communes_geojson: '/api/map/communes.geojson',
-      communes: '/api/communes',
-      places_points: '/api/places/points',
-      places_lines: '/api/places/lines',
-      terrain_elevation: '/api/terrain/elevation',
-      terrain_profile: '/api/terrain/profile',
-      forest_stats: '/api/forest/stats',
-      proposals_points: '/api/proposals/points',
-      proposals_lines: '/api/proposals/lines',
-      admin_portal: '/admin',
-      tiles_root: '/tiles'
-    }
-  });
+const apiInfoPayload = {
+  name: 'WebGIS Thai Nguyen - Dia danh 1:25.000 & Giam sat Lop phu rung',
+  status: 'online',
+  version: '2.0.0',
+  endpoints: {
+    health: '/health',
+    system_data_status: '/api/system/data-status',
+    map_communes_geojson: '/api/map/communes.geojson',
+    communes: '/api/communes',
+    places_points: '/api/places/points',
+    places_lines: '/api/places/lines',
+    terrain_elevation: '/api/terrain/elevation',
+    terrain_profile: '/api/terrain/profile',
+    forest_stats: '/api/forest/stats',
+    proposals_points: '/api/proposals/points',
+    proposals_lines: '/api/proposals/lines',
+    admin_portal: '/admin',
+    tiles_root: '/tiles'
+  }
+};
+
+app.get('/api', (req, res) => {
+  res.json(apiInfoPayload);
 });
 
 app.get('/health', async (req, res) => {
@@ -130,6 +151,29 @@ app.use(createProposalsRouter({
 }));
 app.use(createSystemRouter({ pool, monitor: serverMonitor }));
 
+// Phục vụ trực tiếp bản build production của Frontend (map/dist) trên cùng cổng API (chế độ 1 tiến trình)
+const frontendAssetsDir = path.join(frontendDistDir, 'assets');
+if (fs.existsSync(frontendAssetsDir)) {
+  app.use('/assets', express.static(frontendAssetsDir, { maxAge: '30d', immutable: true }));
+}
+app.use(express.static(frontendDistDir, { index: false, maxAge: '1h' }));
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const reqPath = req.path || '/';
+  const isReservedPrefix = /^\/(?:api|tiles|ws|health|admin|xu-ly|phe-duyet|kiem-lam)(?:\/|$)/.test(reqPath);
+  if (isReservedPrefix) return next();
+  if (path.extname(reqPath)) return next();
+
+  if (fs.existsSync(frontendIndexFile)) {
+    res.setHeader('Cache-Control', 'no-cache');
+    return res.sendFile(frontendIndexFile);
+  }
+  if (reqPath === '/') {
+    return res.json(apiInfoPayload);
+  }
+  return next();
+});
+
 // Centralized error handler: không làm rò rỉ stack trace / lỗi nội bộ ra client
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
@@ -148,8 +192,8 @@ app.use((err, req, res, next) => {
 });
 
 if (require.main === module) {
-  if (!getConfiguredAdminKey()) {
-    console.error('Lỗi: Thiếu cấu hình biến môi trường ADMIN_SECRET_KEY trong file .env');
+  if (!getTokenSecret()) {
+    console.error('Lỗi: Thiếu cấu hình biến môi trường AUTH_TOKEN_SECRET trong file .env');
     process.exit(1);
   }
 

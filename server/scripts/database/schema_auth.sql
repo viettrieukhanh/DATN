@@ -1,8 +1,7 @@
 -- ============================================================================
 -- WebGIS Thai Nguyen - Phan quyen nguoi dung & Lo cap nhat GeoJSON cho duyet
 -- Khong co dang ky cong khai: chi quan_tri tao / khoa tai khoan.
--- Vai tro:
---   - giao_vien : chi xem (tuong duong khach)
+-- Vai tro (khach chua dang nhap la mac dinh chi xem, khong cap tai khoan):
 --   - kiem_lam  : chuyen trach lop phu rung / mat cat
 --   - dia_chinh : gui yeu cau them/sua/xoa vao 2 bang de xuat
 --   - bien_tap  : tiep thu/tu choi de xuat le, xuat ve ArcGIS/QGIS, nop lo .geojson
@@ -16,7 +15,7 @@ CREATE TABLE IF NOT EXISTS nguoi_dung (
     password_hash TEXT NOT NULL,
     ho_ten        VARCHAR(120) NOT NULL,
     vai_tro       VARCHAR(20) NOT NULL
-        CHECK (vai_tro IN ('dia_chinh', 'kiem_lam', 'bien_tap', 'quan_ly', 'quan_tri', 'giao_vien')),
+        CHECK (vai_tro IN ('dia_chinh', 'kiem_lam', 'bien_tap', 'quan_ly', 'quan_tri')),
     ma_xa         VARCHAR(20) REFERENCES xa(ma_xa) ON UPDATE CASCADE ON DELETE SET NULL,
     trang_thai        VARCHAR(20) NOT NULL DEFAULT 'hoat_dong'
         CHECK (trang_thai IN ('hoat_dong', 'khoa')),

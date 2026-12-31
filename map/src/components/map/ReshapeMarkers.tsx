@@ -106,7 +106,7 @@ export const ReshapeMarkers: React.FC<ReshapeMarkersProps> = React.memo(
                 e.stopPropagation();
                 onRemoveVertex(pIdx, vIdx);
               }}
-              className="w-3.5 h-3.5 rounded-full bg-white border-2 border-[#0f766e] shadow-md cursor-move hover:scale-125 transition-transform"
+              className="w-3.5 h-3.5 rounded-full bg-white border-2 border-[#047857] shadow-md cursor-move hover:scale-125 transition-transform"
             />
           </Marker>
         ))}

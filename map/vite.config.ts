@@ -1,6 +1,8 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
+const backendTarget = process.env.VITE_PROXY_TARGET || 'http://localhost:3001';
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
@@ -20,27 +22,15 @@ export default defineConfig({
     allowedHosts: true,
     proxy: {
       '/api': {
-        target: 'http://localhost:3001',
-        changeOrigin: true
-      },
-      '/admin': {
-        target: 'http://localhost:3001',
-        changeOrigin: true
-      },
-      '/xu-ly': {
-        target: 'http://localhost:3001',
-        changeOrigin: true
-      },
-      '/phe-duyet': {
-        target: 'http://localhost:3001',
+        target: backendTarget,
         changeOrigin: true
       },
       '/tiles': {
-        target: 'http://localhost:3001',
+        target: backendTarget,
         changeOrigin: true
       },
       '/ws': {
-        target: 'http://localhost:3001',
+        target: backendTarget,
         ws: true,
         changeOrigin: true
       }
@@ -52,27 +42,15 @@ export default defineConfig({
     allowedHosts: true,
     proxy: {
       '/api': {
-        target: 'http://localhost:3001',
-        changeOrigin: true
-      },
-      '/admin': {
-        target: 'http://localhost:3001',
-        changeOrigin: true
-      },
-      '/xu-ly': {
-        target: 'http://localhost:3001',
-        changeOrigin: true
-      },
-      '/phe-duyet': {
-        target: 'http://localhost:3001',
+        target: backendTarget,
         changeOrigin: true
       },
       '/tiles': {
-        target: 'http://localhost:3001',
+        target: backendTarget,
         changeOrigin: true
       },
       '/ws': {
-        target: 'http://localhost:3001',
+        target: backendTarget,
         ws: true,
         changeOrigin: true
       }

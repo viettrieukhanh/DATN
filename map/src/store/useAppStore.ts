@@ -7,6 +7,8 @@ import type {
   CoordinateJumpTarget,
   ForestChangeFilter,
   ForestCompareMode,
+  ForestHotspotItem,
+  ForestHotspotKind,
   MeasureMode,
   ModuleMode,
   PlaceGroup,
@@ -63,16 +65,24 @@ interface AppState {
   authUser: AuthUser | null;
   authToken: string | null;
   isSidebarCollapsed: boolean;
+  isToolsRibbonOpen: boolean;
+  isLayersPanelOpen: boolean;
   isTerrain3D: boolean;
   terrainExaggeration: number;
   showHillshade: boolean;
   showContours: boolean;
   baseMapKind: BaseMapKind;
+  streetProvider: 'google' | 'arcgis' | 'osm';
+  satelliteProvider: 'google' | 'arcgis';
   activeRasterLayer: RasterOverlayLayer;
   rasterOpacity: number;
   forestCompareMode: ForestCompareMode;
   forestChangeFilter: ForestChangeFilter;
   activeForestYear: number;
+  showForestHotspots: boolean;
+  forestHotspotKind: ForestHotspotKind;
+  forestHotspots: ForestHotspotItem[];
+  focusHotspotTarget: { hotspot: ForestHotspotItem; seq: number } | null;
   showCommuneBorders: boolean;
   showSlopeLayer: boolean;
   isPointInspectMode: boolean;
@@ -82,7 +92,9 @@ interface AppState {
   forestYearFrom: number;
   forestYearTo: number;
   activePlaceGroups: PlaceGroup[];
+  refPlaceGroups: PlaceGroup[];
   showMyProposals: boolean;
+  isProposalListOpen: boolean;
   proposals: ProposalRecord[];
   proposalHistory: ProposalHistoryRecord[];
   isLoadingProposals: boolean;
@@ -110,16 +122,26 @@ interface AppState {
   fetchDataStatus: () => Promise<void>;
   setModuleMode: (mode: ModuleMode) => void;
   toggleSidebar: () => void;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  toggleToolsRibbon: () => void;
+  setToolsRibbonOpen: (open: boolean) => void;
+  setLayersPanelOpen: (open: boolean) => void;
   setIsTerrain3D: (enabled: boolean) => void;
   setTerrainExaggeration: (value: number) => void;
   setShowHillshade: (visible: boolean) => void;
   setShowContours: (visible: boolean) => void;
   setBaseMapKind: (kind: BaseMapKind) => void;
+  setStreetProvider: (provider: 'google' | 'arcgis' | 'osm') => void;
+  setSatelliteProvider: (provider: 'google' | 'arcgis') => void;
   setActiveRasterLayer: (layer: RasterOverlayLayer) => void;
   setRasterOpacity: (opacity: number) => void;
   setForestCompareMode: (mode: ForestCompareMode) => void;
   setForestChangeFilter: (filter: ForestChangeFilter) => void;
   setActiveForestYear: (year: number) => void;
+  setShowForestHotspots: (visible: boolean) => void;
+  setForestHotspotKind: (kind: ForestHotspotKind) => void;
+  setForestHotspots: (items: ForestHotspotItem[]) => void;
+  triggerFocusHotspot: (hotspot: ForestHotspotItem) => void;
   setShowCommuneBorders: (visible: boolean) => void;
   setShowSlopeLayer: (visible: boolean) => void;
   setIsPointInspectMode: (enabled: boolean) => void;
@@ -128,8 +150,10 @@ interface AppState {
   setCoordJumpTarget: (target: CoordinateJumpTarget | null) => void;
   setForestYearRange: (from: number, to: number) => void;
   togglePlaceGroup: (group: PlaceGroup) => void;
+  toggleRefPlaceGroup: (group: PlaceGroup) => void;
   setActivePlaceGroups: (groups: PlaceGroup[]) => void;
   setShowMyProposals: (visible: boolean) => void;
+  setProposalListOpen: (open: boolean) => void;
   fetchProposals: () => Promise<void>;
   setSelectedProposal: (proposal: ProposalRecord | null) => void;
   setPlaceTableLayer: (layer: PlaceGroup | null) => void;
@@ -141,6 +165,7 @@ interface AppState {
 }
 
 const DEFAULT_PLACE_GROUPS: PlaceGroup[] = ['hanh_chinh'];
+const DEFAULT_REF_PLACE_GROUPS: PlaceGroup[] = ['dan_cu', 'tv_tuyen', 'kx_tuyen'];
 const ALL_PLACE_GROUPS: PlaceGroup[] = [
   'hanh_chinh',
   'dan_cu',
@@ -208,17 +233,25 @@ function hasPreviewQueryParam(): boolean {
  */
 export const useAppStore = create<AppState>((set, get) => ({
   moduleMode: 'places',
-  userRole: 'giao_vien',
+  userRole: 'khach',
   authUser: null,
   authToken: readStoredToken(),
-  isSidebarCollapsed: false,
+  isSidebarCollapsed: typeof window !== 'undefined' && window.innerWidth < 640,
+  isToolsRibbonOpen: false,
+  isLayersPanelOpen: false,
   ...BASE_CLEAN_PRESET,
   terrainExaggeration: 1.0,
   baseMapKind: 'street',
+  streetProvider: 'google',
+  satelliteProvider: 'google',
   rasterOpacity: 0.78,
   forestCompareMode: 'single',
   forestChangeFilter: 'all',
   activeForestYear: 2025,
+  showForestHotspots: true,
+  forestHotspotKind: 'loss',
+  forestHotspots: [],
+  focusHotspotTarget: null,
   isPointInspectMode: false,
   isPlaceEditMode: false,
   measureMode: 'none',
@@ -226,7 +259,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   forestYearFrom: 2017,
   forestYearTo: 2025,
   activePlaceGroups: hasPreviewQueryParam() ? [] : DEFAULT_PLACE_GROUPS,
+  refPlaceGroups: DEFAULT_REF_PLACE_GROUPS,
   showMyProposals: false,
+  isProposalListOpen: false,
   proposals: [],
   proposalHistory: [],
   isLoadingProposals: false,
@@ -268,10 +303,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         set({
           authToken: null,
           authUser: null,
-          userRole: 'giao_vien',
+          userRole: 'khach',
           ...(notice ? { sessionNotice: notice } : {}),
           isPlaceEditMode: false,
           showMyProposals: false,
+          isProposalListOpen: false,
           proposals: [],
           proposalHistory: [],
           proposalsLoaded: false,
@@ -331,6 +367,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...layerPreset,
       isPlaceEditMode: false,
       showMyProposals: user.vai_tro === 'bien_tap' || user.vai_tro === 'quan_ly',
+      isProposalListOpen: false,
       proposals: [],
       proposalHistory: [],
       isLoadingProposals: false,
@@ -357,13 +394,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       authToken: null,
       authUser: null,
-      userRole: 'giao_vien',
+      userRole: 'khach',
       moduleMode: 'places',
       ...BASE_CLEAN_PRESET,
       baseMapKind: 'street',
+      streetProvider: 'google',
+      satelliteProvider: 'google',
       activePlaceGroups: DEFAULT_PLACE_GROUPS,
       isPlaceEditMode: false,
       showMyProposals: false,
+      isProposalListOpen: false,
       proposals: [],
       proposalHistory: [],
       isLoadingProposals: false,
@@ -426,11 +466,21 @@ export const useAppStore = create<AppState>((set, get) => ({
       selectedPlaceFeature: moduleMode === 'places' ? state.selectedPlaceFeature : null
     })),
   toggleSidebar: () => set((state) => ({ isSidebarCollapsed: !state.isSidebarCollapsed })),
+  setSidebarCollapsed: (isSidebarCollapsed) => set({ isSidebarCollapsed }),
+  toggleToolsRibbon: () => set((state) => ({ isToolsRibbonOpen: !state.isToolsRibbonOpen })),
+  setToolsRibbonOpen: (isToolsRibbonOpen) => set({ isToolsRibbonOpen }),
+  setLayersPanelOpen: (isLayersPanelOpen) =>
+    set((state) => ({
+      isLayersPanelOpen,
+      isProposalListOpen: isLayersPanelOpen ? false : state.isProposalListOpen
+    })),
   setIsTerrain3D: (isTerrain3D) => set({ isTerrain3D }),
   setTerrainExaggeration: (terrainExaggeration) => set({ terrainExaggeration }),
   setShowHillshade: (showHillshade) => set({ showHillshade }),
   setShowContours: (showContours) => set({ showContours }),
   setBaseMapKind: (baseMapKind) => set({ baseMapKind }),
+  setStreetProvider: (streetProvider) => set({ streetProvider }),
+  setSatelliteProvider: (satelliteProvider) => set({ satelliteProvider }),
   setActiveRasterLayer: (activeRasterLayer) =>
     set({
       activeRasterLayer,
@@ -452,6 +502,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     }),
   setForestChangeFilter: (forestChangeFilter) => set({ forestChangeFilter }),
   setActiveForestYear: (activeForestYear) => set({ activeForestYear }),
+  setShowForestHotspots: (showForestHotspots) => set({ showForestHotspots }),
+  setForestHotspotKind: (forestHotspotKind) => set({ forestHotspotKind }),
+  setForestHotspots: (forestHotspots) => set({ forestHotspots }),
+  triggerFocusHotspot: (hotspot) =>
+    set((state) => ({
+      focusHotspotTarget: {
+        hotspot,
+        seq: (state.focusHotspotTarget?.seq || 0) + 1
+      }
+    })),
   setShowCommuneBorders: (showCommuneBorders) => set({ showCommuneBorders }),
   setIsPointInspectMode: (isPointInspectMode) =>
     set((state) => ({
@@ -513,11 +573,28 @@ export const useAppStore = create<AppState>((set, get) => ({
       };
     }),
 
+  toggleRefPlaceGroup: (group) =>
+    set((state) => {
+      const exists = state.refPlaceGroups.includes(group);
+      return {
+        refPlaceGroups: exists
+          ? state.refPlaceGroups.filter((item) => item !== group)
+          : [...state.refPlaceGroups, group]
+      };
+    }),
+
   setActivePlaceGroups: (activePlaceGroups) => set({ activePlaceGroups }),
   setShowMyProposals: (showMyProposals) =>
     set((state) => ({
       showMyProposals,
+      isProposalListOpen: showMyProposals,
+      isLayersPanelOpen: showMyProposals ? false : state.isLayersPanelOpen,
       selectedProposal: showMyProposals ? state.selectedProposal : null
+    })),
+  setProposalListOpen: (isProposalListOpen) =>
+    set((state) => ({
+      isProposalListOpen,
+      isLayersPanelOpen: isProposalListOpen ? false : state.isLayersPanelOpen
     })),
   setSelectedProposal: (selectedProposal) => set({ selectedProposal }),
   fetchProposals: async () => {

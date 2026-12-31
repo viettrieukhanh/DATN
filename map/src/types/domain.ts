@@ -11,6 +11,70 @@ export type ForestCompareMode = 'single' | 'pair' | 'cumulative';
 
 export type ForestChangeFilter = 'all' | 'loss' | 'gain';
 
+export type ForestHotspotKind = 'loss' | 'gain';
+
+export interface ForestHotspotItem {
+  id: number;
+  rank: number;
+  from: number;
+  to: number;
+  kind: ForestHotspotKind;
+  ma_xa: string;
+  ten_xa: string;
+  lng: number;
+  lat: number;
+  area_ha: number;
+  steep_pct: number;
+  high_elev_pct: number;
+  dominant_elev_band: string | null;
+  dominant_slope_band: string | null;
+}
+
+export interface ForestHotspotsResponse {
+  ready: boolean;
+  message?: string;
+  from: number;
+  to: number;
+  ma_xa: string | null;
+  kind: ForestHotspotKind;
+  total: number;
+  data: ForestHotspotItem[];
+}
+
+export interface BufferPlaceItem {
+  id: number;
+  source_table: PlaceGroup;
+  name: string;
+  distance_m: number;
+  lng: number;
+  lat: number;
+  geometry: GeoJSON.Geometry;
+}
+
+export interface BufferPlaceGroupBucket {
+  total: number;
+  items: BufferPlaceItem[];
+}
+
+export interface ForestBufferPlacesResponse {
+  ready: boolean;
+  center: { lng: number; lat: number };
+  radius_m: number;
+  total: number;
+  groups: Partial<Record<PlaceGroup, BufferPlaceGroupBucket>>;
+}
+
+export interface ForestPatchTerrainInfo {
+  steep_ha: number;
+  steep_pct: number;
+  high_elev_ha: number;
+  high_elev_pct: number;
+  very_high_ha: number;
+  dominant_elev_band: string | null;
+  dominant_slope_band: string | null;
+  max_slope_band: string | null;
+}
+
 export interface ForestZonePairSummary {
   from: number;
   to: number;
@@ -41,7 +105,7 @@ export function resolveForestComparePair(
 
 export type BaseMapKind = 'street' | 'satellite' | 'map4d';
 
-export type UserRole = 'dia_chinh' | 'bien_tap' | 'quan_ly' | 'kiem_lam' | 'quan_tri' | 'giao_vien';
+export type UserRole = 'dia_chinh' | 'bien_tap' | 'quan_ly' | 'kiem_lam' | 'quan_tri' | 'khach';
 
 export interface AuthUser {
   id: number;
@@ -83,7 +147,114 @@ export type ProposalMode =
   | 'merge_line'
   | 'reshape_line';
 
-export type MeasureMode = 'none' | 'distance' | 'area';
+export type MeasureMode = 'none' | 'distance' | 'area' | 'profile';
+
+export type ForestProfileStatus = 'stable' | 'loss' | 'gain' | 'none';
+
+export interface ElevationProfileSample {
+  distance_m: number;
+  lng: number;
+  lat: number;
+  elevation_m: number | null;
+  slope_deg: number | null;
+  slope_class?: string | null;
+  commune_name?: string | null;
+  forest_status?: ForestProfileStatus | null;
+}
+
+export interface ElevationProfileVertex {
+  label: string;
+  lng: number;
+  lat: number;
+  distance_m: number;
+  elevation_m: number | null;
+  slope_deg: number | null;
+}
+
+export interface ElevationProfileExtremePoint {
+  sample_index: number;
+  distance_m: number;
+  lng: number;
+  lat: number;
+  elevation_m: number | null;
+  slope_deg: number | null;
+}
+
+export interface ElevationProfileExtremes {
+  min: ElevationProfileExtremePoint | null;
+  max: ElevationProfileExtremePoint | null;
+  steepest: ElevationProfileExtremePoint | null;
+}
+
+export interface ElevationProfileForestSummary {
+  from: number;
+  to: number;
+  valid_count: number;
+  stable_pct: number;
+  loss_pct: number;
+  gain_pct: number;
+  none_pct: number;
+  stable_m: number;
+  loss_m: number;
+  gain_m: number;
+  none_m: number;
+}
+
+export interface ElevationProfileResult {
+  ready: boolean;
+  inside: boolean;
+  points_count: number;
+  total_distance_m: number;
+  min_elevation_m: number | null;
+  max_elevation_m: number | null;
+  avg_elevation_m: number | null;
+  elevation_gain_m: number;
+  elevation_loss_m: number;
+  max_slope_deg: number | null;
+  valid_count: number;
+  vertices?: ElevationProfileVertex[];
+  extremes?: ElevationProfileExtremes;
+  communes_crossed?: string[];
+  forest_summary?: ElevationProfileForestSummary | null;
+  samples: ElevationProfileSample[];
+  message?: string;
+}
+
+export interface ForestStatRow {
+  id: number;
+  ma_xa: string;
+  ten_xa: string;
+  dien_tich_km2: number;
+  nam: number;
+  dt_rung_ha: number;
+  ty_le_rung_pct: number;
+  dt_mat_rung_ha: number;
+  dt_tang_rung_ha: number;
+  dt_mat_doc_cao_ha: number;
+  phan_bo_theo_dai_cao: Record<string, number> | null;
+  phan_bo_theo_do_doc: Record<string, number> | null;
+}
+
+export interface DistBin {
+  ha: number;
+  pct: number;
+}
+
+export interface TerrainStatRow {
+  ma_xa: string;
+  ten_xa: string;
+  dien_tich_km2: number;
+  do_cao_min: number | null;
+  do_cao_max: number | null;
+  do_cao_tb: number | null;
+  do_doc_tb: number | null;
+  pct_doc_15: number | null;
+  pct_doc_cao: number | null;
+  phan_bo_dai_cao: Record<string, DistBin> | null;
+  phan_bo_do_doc: Record<string, DistBin> | null;
+  phan_bo_huong_suon: Record<string, DistBin> | null;
+  dt_tinh_ha: number | null;
+}
 
 export interface CoordinateJumpTarget {
   lat: number;
@@ -149,7 +320,7 @@ export const PROPOSAL_STATUS_META: Record<ProposalStatus, { label: string; color
 export const LINE_EDIT_KIND_LABEL: Record<LineEditKind, string> = {
   cat_bo: 'Cắt bỏ đoạn thừa',
   tach: 'Tách thành 2 đoạn',
-  noi_dai: 'Nối dài tuyến',
+  noi_dai: 'Nối đỉnh tuyến',
   gop: 'Gộp 2 tuyến',
   nan_chinh: 'Nắn chỉnh tuyến'
 };
@@ -215,8 +386,8 @@ export const ROLE_META: Record<UserRole, { label: string; shortLabel: string; ca
     canEdit: true
   },
   bien_tap: {
-    label: 'Cán bộ xử lý địa danh (ArcGIS/QGIS)',
-    shortLabel: 'Xử lý địa danh',
+    label: 'Biên tập bản đồ',
+    shortLabel: 'Biên tập',
     canEdit: false
   },
   quan_ly: {
@@ -234,9 +405,9 @@ export const ROLE_META: Record<UserRole, { label: string; shortLabel: string; ca
     shortLabel: 'Quản trị',
     canEdit: true
   },
-  giao_vien: {
-    label: 'Người dùng xem công khai',
-    shortLabel: 'Chỉ xem',
+  khach: {
+    label: 'Khách xem công khai',
+    shortLabel: 'Khách',
     canEdit: false
   }
 };

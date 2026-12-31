@@ -252,40 +252,40 @@ export const PlaceListDrawer: React.FC<PlaceListDrawerProps> = ({ layer, onClose
   return (
     <section
       aria-label={`Danh sách lớp ${meta.label}`}
-      className="absolute left-0 right-0 bottom-0 z-30 h-[38%] min-h-[230px] max-h-[380px] bg-white border-t border-[#d8e4e0] shadow-[0_-8px_28px_rgba(15,36,31,0.14)] flex flex-col"
+      className="ui-slide-up absolute left-0 right-0 bottom-0 z-40 h-[38%] min-h-[230px] max-h-[380px] bg-white border-t border-slate-200 shadow-[0_-8px_28px_rgba(15,23,42,0.12)] flex flex-col"
       onMouseEnter={(e) => e.stopPropagation()}
       onMouseMove={(e) => e.stopPropagation()}
     >
-      <div className="px-3 sm:px-4 py-2 bg-[#edf4f2] border-b border-[#d8e4e0] flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div className="px-3 sm:px-4 py-2 bg-[#f1f5f9] border-b border-[#e6ebf1] flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={
               isLine
-                ? 'w-3.5 h-1.5 rounded-full shrink-0 border border-[#0f241f]/30'
-                : 'w-2.5 h-2.5 rounded-full shrink-0 border border-[#0f241f]/35'
+                ? 'w-3.5 h-1.5 rounded-full shrink-0 border border-[#0f172a]/30'
+                : 'w-2.5 h-2.5 rounded-full shrink-0 border border-[#0f172a]/35'
             }
             style={{ backgroundColor: meta.color }}
           />
-          <h3 className="text-xs sm:text-sm font-bold text-[#0f241f] truncate">{meta.label}</h3>
-          <span className="px-1.5 py-0.5 rounded bg-white border border-[#d8e4e0] text-[10.5px] font-mono text-[#0f766e] tabular-nums shrink-0">
+          <h3 className="text-xs sm:text-sm font-semibold text-[#1e293b] truncate">{meta.label}</h3>
+          <span className="px-1.5 py-0.5 rounded bg-white border border-[#e6ebf1] text-[11px] font-mono text-[#059669] tabular-nums shrink-0">
             {total.toLocaleString('vi-VN')} đối tượng
           </span>
           {activeCommune && (
-            <span className="px-1.5 py-0.5 rounded bg-[#0f766e]/10 border border-[#0f766e]/25 text-[10.5px] font-medium text-[#0f766e] truncate max-w-[160px]">
+            <span className="px-1.5 py-0.5 rounded bg-[#059669]/10 border border-[#047857]/25 text-[11px] font-medium text-[#059669] truncate max-w-[160px]">
               {activeCommune.ten_xa}
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <label className="h-8 px-2 flex items-center gap-1.5 rounded-lg bg-white border border-[#d8e4e0] focus-within:border-[#0f766e] w-48 sm:w-56">
-            <Search className="w-3.5 h-3.5 text-[#475e58] shrink-0" />
+          <label className="h-8 px-2 flex items-center gap-1.5 rounded-lg bg-white border border-[#e6ebf1] focus-within:border-[#047857] w-48 sm:w-56">
+            <Search className="w-3.5 h-3.5 text-[#334155] shrink-0" />
             <input
               type="text"
               value={queryInput}
               onChange={(e) => setQueryInput(e.target.value)}
               placeholder="Tìm địa danh..."
-              className="w-full bg-transparent text-xs text-[#0f241f] placeholder-[#475e58]/70 focus:outline-none"
+              className="w-full bg-transparent text-xs text-[#1e293b] placeholder-[#475569] focus:outline-none"
             />
           </label>
 
@@ -293,7 +293,7 @@ export const PlaceListDrawer: React.FC<PlaceListDrawerProps> = ({ layer, onClose
             type="button"
             onClick={onClose}
             title="Đóng bảng danh sách"
-            className="h-8 w-8 rounded-lg border border-[#d8e4e0] bg-white hover:bg-[#d8e4e0]/60 text-[#475e58] hover:text-[#0f241f] flex items-center justify-center transition-colors"
+            className="h-8 w-8 rounded-lg border border-[#e6ebf1] bg-white hover:bg-[#e2e8f0]/60 text-[#334155] hover:text-[#1e293b] flex items-center justify-center transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -302,8 +302,8 @@ export const PlaceListDrawer: React.FC<PlaceListDrawerProps> = ({ layer, onClose
 
       <div ref={scrollRef} onScroll={handleScroll} className="flex-1 min-h-0 overflow-auto">
         {loading ? (
-          <div className="h-full flex items-center justify-center gap-2 text-xs text-[#475e58]">
-            <Loader2 className="w-4 h-4 animate-spin text-[#0f766e]" />
+          <div className="h-full flex items-center justify-center gap-2 text-xs text-[#334155]">
+            <Loader2 className="w-4 h-4 animate-spin text-[#059669]" />
             Đang tải danh sách...
           </div>
         ) : errorMsg ? (
@@ -311,13 +311,13 @@ export const PlaceListDrawer: React.FC<PlaceListDrawerProps> = ({ layer, onClose
             {errorMsg}
           </div>
         ) : rows.length === 0 ? (
-          <div className="h-full flex items-center justify-center px-4 text-xs text-[#475e58]">
+          <div className="h-full flex items-center justify-center px-4 text-xs text-[#334155]">
             Không có đối tượng phù hợp với bộ lọc hiện tại.
           </div>
         ) : (
           <>
             <table className="w-full text-left border-collapse text-xs">
-              <thead className="sticky top-0 bg-[#f4f8f7] border-b border-[#d8e4e0] text-[10.5px] font-semibold uppercase tracking-wide text-[#475e58]">
+              <thead className="sticky top-0 bg-[#f8fafc] border-b border-[#e6ebf1] text-[11px] font-medium uppercase tracking-wide text-[#334155]">
                 <tr>
                   <th className="py-2 pl-3 sm:pl-4 pr-2 w-12">STT</th>
                   <th className="py-2 px-2">Tên đối tượng</th>
@@ -327,7 +327,7 @@ export const PlaceListDrawer: React.FC<PlaceListDrawerProps> = ({ layer, onClose
                   <th className="py-2 pl-2 pr-3 sm:pr-4 text-right w-14">Vị trí</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#edf4f2]">
+              <tbody className="divide-y divide-[#f1f5f9]">
                 {rows.map((row, idx) => {
                   const lengthM = row.chieu_dai_m !== null && row.chieu_dai_m !== undefined
                     ? Number(row.chieu_dai_m)
@@ -337,18 +337,18 @@ export const PlaceListDrawer: React.FC<PlaceListDrawerProps> = ({ layer, onClose
                     <tr
                       key={`${layer}-${row.id}`}
                       onClick={() => handleRowClick(row)}
-                      className="cursor-pointer hover:bg-[#edf4f2]/70 transition-colors"
+                      className="cursor-pointer hover:bg-[#f1f5f9]/70 transition-colors"
                     >
-                      <td className="py-1.5 pl-3 sm:pl-4 pr-2 font-mono text-[11px] text-[#647a74] tabular-nums">
+                      <td className="py-1.5 pl-3 sm:pl-4 pr-2 font-mono text-[11px] text-[#475569] tabular-nums">
                         {idx + 1}
                       </td>
-                      <td className="py-1.5 px-2 font-medium text-[#0f241f]">{row.ten}</td>
-                      <td className="py-1.5 px-2 text-[#475e58] hidden sm:table-cell">
+                      <td className="py-1.5 px-2 font-medium text-[#1e293b]">{row.ten}</td>
+                      <td className="py-1.5 px-2 text-[#334155] hidden sm:table-cell">
                         {row.danh_tu_chung || '—'}
                       </td>
-                      <td className="py-1.5 px-2 text-[#475e58]">{row.ten_xa || '—'}</td>
+                      <td className="py-1.5 px-2 text-[#334155]">{row.ten_xa || '—'}</td>
                       {isLine && (
-                        <td className="py-1.5 px-2 text-right font-mono text-[11px] text-[#475e58] tabular-nums hidden md:table-cell">
+                        <td className="py-1.5 px-2 text-right font-mono text-[11px] text-[#334155] tabular-nums hidden md:table-cell">
                           {Number.isFinite(lengthM) && lengthM > 0
                             ? lengthM >= 1000
                               ? `${(lengthM / 1000).toLocaleString('vi-VN', { maximumFractionDigits: 2 })} km`
@@ -357,7 +357,7 @@ export const PlaceListDrawer: React.FC<PlaceListDrawerProps> = ({ layer, onClose
                         </td>
                       )}
                       <td className="py-1.5 pl-2 pr-3 sm:pr-4 text-right">
-                        <span className="inline-flex items-center text-[#0f766e]">
+                        <span className="inline-flex items-center text-[#059669]">
                           {isJumping ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
@@ -372,16 +372,16 @@ export const PlaceListDrawer: React.FC<PlaceListDrawerProps> = ({ layer, onClose
             </table>
 
             {loadingMore ? (
-              <div className="py-2.5 flex items-center justify-center gap-2 text-[11px] text-[#475e58]">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0f766e]" />
+              <div className="py-2.5 flex items-center justify-center gap-2 text-[11px] text-[#334155]">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#059669]" />
                 Đang tải thêm...
               </div>
             ) : hasMore ? (
-              <div className="py-2 flex justify-center border-t border-[#edf4f2]">
+              <div className="py-2 flex justify-center border-t border-[#f1f5f9]">
                 <button
                   type="button"
                   onClick={loadMore}
-                  className="px-3 py-1 rounded-md border border-[#d8e4e0] bg-[#f4f8f7] hover:bg-[#edf4f2] text-[11px] font-medium text-[#0f766e] transition-colors"
+                  className="px-3 py-1 rounded-md border border-[#e6ebf1] bg-[#f8fafc] hover:bg-[#f1f5f9] text-[11px] font-medium text-[#059669] transition-colors"
                 >
                   Tải thêm ({(total - rows.length).toLocaleString('vi-VN')} dòng còn lại)
                 </button>
@@ -391,12 +391,12 @@ export const PlaceListDrawer: React.FC<PlaceListDrawerProps> = ({ layer, onClose
         )}
       </div>
 
-      <div className="px-3 sm:px-4 py-1.5 bg-[#f4f8f7] border-t border-[#d8e4e0] flex items-center justify-between gap-2 text-[11px] text-[#475e58] shrink-0">
+      <div className="px-3 sm:px-4 py-1.5 bg-[#f8fafc] border-t border-[#e6ebf1] flex items-center justify-between gap-2 text-[11px] text-[#334155] shrink-0">
         <span className={actionError ? 'text-red-700' : ''}>
           {actionError || 'Nhấn vào một dòng để bay tới vị trí trên bản đồ'}
         </span>
         {!loading && total > 0 && (
-          <span className="font-mono tabular-nums text-[#0f241f] shrink-0">
+          <span className="font-mono tabular-nums text-[#1e293b] shrink-0">
             Đang hiện {rows.length.toLocaleString('vi-VN')} / {total.toLocaleString('vi-VN')}
           </span>
         )}

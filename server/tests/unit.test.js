@@ -3,7 +3,6 @@ const assert = require('node:assert/strict');
 
 const {
   isAllowedOrigin,
-  isValidAdminKey,
   getClientIp,
   createRateLimiter
 } = require('../middlewares/security');
@@ -41,6 +40,9 @@ const { createAuthRouter } = require('../routes/auth');
 const { createSessionHub, attachSessionWebSocket } = require('../utils/sessionWs');
 const { createPlacesRouter } = require('../routes/places');
 const { createForestRouter } = require('../routes/forest');
+const { getForestAnalytics, getForestHotspots } = require('../services/forestService');
+const { bearingToDirection, formatNearestSummary, findPlacesInBuffer } = require('../services/nearestPlaceService');
+const { computeDistanceBins } = require('../scripts/database/load_forest_analytics');
 const { createTerrainRouter } = require('../routes/terrain');
 const { createSystemRouter } = require('../routes/system');
 const {
@@ -79,26 +81,6 @@ test('isAllowedOrigin allows localhost, same-host Ngrok tunnel, and blocks arbit
     isAllowedOrigin('https://evil.ngrok-free.app', mockReq('glacier-wimp-frayed.ngrok-free.dev')),
     false
   );
-});
-
-test('isValidAdminKey validates strictly against process.env.ADMIN_SECRET_KEY', () => {
-  const prevKey = process.env.ADMIN_SECRET_KEY;
-  try {
-    delete process.env.ADMIN_SECRET_KEY;
-    assert.equal(isValidAdminKey('any_key'), false);
-
-    process.env.ADMIN_SECRET_KEY = 'secret_test_key';
-    assert.equal(isValidAdminKey('secret_test_key'), true);
-    assert.equal(isValidAdminKey(' secret_test_key '), true);
-    assert.equal(isValidAdminKey('wrong_key'), false);
-    assert.equal(isValidAdminKey(''), false);
-  } finally {
-    if (prevKey !== undefined) {
-      process.env.ADMIN_SECRET_KEY = prevKey;
-    } else {
-      delete process.env.ADMIN_SECRET_KEY;
-    }
-  }
 });
 
 test('createRateLimiter blocks after maxAttempts and resets properly', () => {
@@ -145,16 +127,16 @@ test('getClientIp trusts cf-connecting-ip only from loopback and enforce sets Re
   assert.ok(Number(headers['Retry-After']) >= 1);
 });
 
-test('USER_ROLES defines 6 roles with giao_vien default', () => {
-  assert.equal(USER_ROLES.length, 6);
-  assert.equal(DEFAULT_ROLE, 'giao_vien');
+test('USER_ROLES defines 5 staff roles with khach default', () => {
+  assert.equal(USER_ROLES.length, 5);
+  assert.equal(DEFAULT_ROLE, 'khach');
   assert.equal(USER_ROLES.includes('bien_tap'), true);
   assert.equal(USER_ROLES.includes('quan_ly'), true);
 });
 
 test('authToken hashes passwords with scrypt and signs/verifies HMAC tokens', async () => {
-  const prev = process.env.ADMIN_SECRET_KEY;
-  process.env.ADMIN_SECRET_KEY = 'unit_test_secret_value';
+  const prev = process.env.AUTH_TOKEN_SECRET;
+  process.env.AUTH_TOKEN_SECRET = 'unit_test_secret_value';
   try {
     const hash = await hashPassword('MyPass123');
     assert.equal(await verifyPassword('MyPass123', hash), true);
@@ -169,56 +151,43 @@ test('authToken hashes passwords with scrypt and signs/verifies HMAC tokens', as
     assert.equal(decoded.sid, 'sid-7');
     assert.equal(verifyAuthToken(`${token}x`), null);
   } finally {
-    if (prev !== undefined) process.env.ADMIN_SECRET_KEY = prev;
-    else delete process.env.ADMIN_SECRET_KEY;
+    if (prev !== undefined) process.env.AUTH_TOKEN_SECRET = prev;
+    else delete process.env.AUTH_TOKEN_SECRET;
   }
 });
 
-test('requireAuthRole enforces Bearer roles and restricts x-admin-key to loopback', () => {
-  const prevKey = process.env.ADMIN_SECRET_KEY;
-  process.env.ADMIN_SECRET_KEY = 'loopback_admin_key';
-  try {
-    const run = (allowed, req) => {
-      let nextCalled = false;
-      let statusCode = null;
-      let payload = null;
-      const res = {
-        status(code) {
-          statusCode = code;
-          return { json(body) { payload = body; } };
-        }
-      };
-      requireAuthRole(allowed)(req, res, () => { nextCalled = true; });
-      return { nextCalled, statusCode, payload };
+test('requireAuthRole enforces Bearer roles strictly and rejects legacy x-admin-key', () => {
+  const run = (allowed, req) => {
+    let nextCalled = false;
+    let statusCode = null;
+    let payload = null;
+    const res = {
+      status(code) {
+        statusCode = code;
+        return { json(body) { payload = body; } };
+      }
     };
+    requireAuthRole(allowed)(req, res, () => { nextCalled = true; });
+    return { nextCalled, statusCode, payload };
+  };
 
-    const unauth = run(['dia_chinh'], { headers: {} });
-    assert.equal(unauth.nextCalled, false);
-    assert.equal(unauth.statusCode, 401);
+  const unauth = run(['dia_chinh'], { headers: {} });
+  assert.equal(unauth.nextCalled, false);
+  assert.equal(unauth.statusCode, 401);
 
-    const forbidden = run(['dia_chinh'], { headers: {}, authUser: { id: 2, vai_tro: 'giao_vien' } });
-    assert.equal(forbidden.nextCalled, false);
-    assert.equal(forbidden.statusCode, 403);
+  const forbidden = run(['dia_chinh'], { headers: {}, authUser: { id: 2, vai_tro: 'kiem_lam' } });
+  assert.equal(forbidden.nextCalled, false);
+  assert.equal(forbidden.statusCode, 403);
 
-    const okBearer = run(['dia_chinh'], { headers: {}, authUser: { id: 3, vai_tro: 'dia_chinh' } });
-    assert.equal(okBearer.nextCalled, true);
+  const okBearer = run(['dia_chinh'], { headers: {}, authUser: { id: 3, vai_tro: 'dia_chinh' } });
+  assert.equal(okBearer.nextCalled, true);
 
-    const okLoopbackKey = run(['quan_tri'], {
-      headers: { 'x-admin-key': 'loopback_admin_key' },
-      socket: { remoteAddress: '127.0.0.1' }
-    });
-    assert.equal(okLoopbackKey.nextCalled, true);
-
-    const blockedRemoteKey = run(['quan_tri'], {
-      headers: { 'x-admin-key': 'loopback_admin_key' },
-      socket: { remoteAddress: '203.0.113.5' }
-    });
-    assert.equal(blockedRemoteKey.nextCalled, false);
-    assert.equal(blockedRemoteKey.statusCode, 401);
-  } finally {
-    if (prevKey !== undefined) process.env.ADMIN_SECRET_KEY = prevKey;
-    else delete process.env.ADMIN_SECRET_KEY;
-  }
+  const rejectedLegacyKey = run(['quan_tri'], {
+    headers: { 'x-admin-key': 'legacy_admin_key' },
+    socket: { remoteAddress: '127.0.0.1' }
+  });
+  assert.equal(rejectedLegacyKey.nextCalled, false);
+  assert.equal(rejectedLegacyKey.statusCode, 401);
 });
 
 test('buildPendingDataResponse and terrain service return structured shapes and GeoTIFF values', async () => {
@@ -255,9 +224,27 @@ test('buildPendingDataResponse and terrain service return structured shapes and 
   assert.equal(outside.inside, false);
   assert.equal(outside.elevation_m, null);
 
-  const prof = await getElevationProfile([[105.8, 21.6], [105.85, 21.65]]);
-  assert.equal(prof.ready, false);
+  const prof = await getElevationProfile([[105.8, 21.6], [105.85, 21.65]], { sampleCount: 25 });
+  assert.equal(prof.ready, true);
+  assert.equal(prof.inside, true);
   assert.equal(prof.points_count, 2);
+  assert.equal(prof.samples.length, 25);
+  assert.ok(prof.total_distance_m > 5000);
+  assert.ok(prof.valid_count > 20);
+  assert.ok(prof.min_elevation_m <= prof.max_elevation_m);
+  assert.equal(prof.samples[0].distance_m, 0);
+  assert.equal(prof.samples[prof.samples.length - 1].distance_m, prof.total_distance_m);
+  assert.equal(prof.vertices.length, 2);
+  assert.equal(prof.vertices[0].label, 'A');
+  assert.equal(prof.vertices[1].label, 'B');
+  assert.ok(prof.extremes.min && prof.extremes.max);
+  assert.equal(typeof prof.samples[0].slope_class, 'string');
+
+  const profOutside = await getElevationProfile([[104.0, 20.0], [104.05, 20.05]], { sampleCount: 10 });
+  assert.equal(profOutside.ready, true);
+  assert.equal(profOutside.inside, false);
+  assert.equal(profOutside.valid_count, 0);
+  assert.equal(profOutside.min_elevation_m, null);
 });
 
 test('renderForestRangeTile encodes valid 256x256 PNG and falls back to EMPTY_PNG on missing tile', async () => {
@@ -1028,8 +1015,8 @@ test('shpExportService builds valid .shp/.shx/.dbf(UTF-8)/.prj/.cpg ZIP and /api
 });
 
 test('single-session auth warns 409 SESSION_ACTIVE, supports force login, logout, and admin kick', async () => {
-  const prevSecret = process.env.ADMIN_SECRET_KEY;
-  process.env.ADMIN_SECRET_KEY = 'unit-test-secret-key';
+  const prevSecret = process.env.AUTH_TOKEN_SECRET;
+  process.env.AUTH_TOKEN_SECRET = 'unit-test-secret-key';
   try {
     assert.equal(isSessionActive(null, new Date()), false);
     assert.equal(STANDARD_SESSION_IDLE_TTL_MS, 10 * 60 * 1000);
@@ -1218,8 +1205,8 @@ test('single-session auth warns 409 SESSION_ACTIVE, supports force login, logout
     assert.equal(resStrictAfter30m.state.statusCode, 200);
     assert.notEqual(strictSid, 'admin-sid-1');
   } finally {
-    if (prevSecret === undefined) delete process.env.ADMIN_SECRET_KEY;
-    else process.env.ADMIN_SECRET_KEY = prevSecret;
+    if (prevSecret === undefined) delete process.env.AUTH_TOKEN_SECRET;
+    else process.env.AUTH_TOKEN_SECRET = prevSecret;
   }
 });
 
@@ -1483,8 +1470,8 @@ test('attachSessionWebSocket validates upgrade path/origin and supports first-me
   const { EventEmitter } = require('node:events');
   const http = require('node:http');
   const WebSocket = require('ws');
-  const prevSecret = process.env.ADMIN_SECRET_KEY;
-  process.env.ADMIN_SECRET_KEY = 'ws-test-secret';
+  const prevSecret = process.env.AUTH_TOKEN_SECRET;
+  process.env.AUTH_TOKEN_SECRET = 'ws-test-secret';
   const hub = createSessionHub();
   const pool = {
     async query(sql) {
@@ -1555,8 +1542,8 @@ test('attachSessionWebSocket validates upgrade path/origin and supports first-me
   } finally {
     wss.close();
     server.close();
-    if (prevSecret === undefined) delete process.env.ADMIN_SECRET_KEY;
-    else process.env.ADMIN_SECRET_KEY = prevSecret;
+    if (prevSecret === undefined) delete process.env.AUTH_TOKEN_SECRET;
+    else process.env.AUTH_TOKEN_SECRET = prevSecret;
   }
 });
 
@@ -1608,12 +1595,70 @@ test('places, forest, terrain, and system routes enforce strict input validation
   await forestHandler({ query: { from: '2019.5', to: '2025' } }, resFloatYear, (e) => { throw e; });
   assert.equal(resFloatYear.state.statusCode, 400);
 
-  // 3. terrain: empty lng/lat -> 400
+  // 3. terrain: empty lng/lat -> 400; profile validation & terrain stats pending/ready
   const terrainRouter = createTerrainRouter({ pool: placesPool });
   const elevHandler = getHandler(terrainRouter, 'get', '/api/terrain/elevation');
   const resEmptyCoord = makeRes();
   await elevHandler({ query: { lng: '', lat: '' } }, resEmptyCoord, (e) => { throw e; });
   assert.equal(resEmptyCoord.state.statusCode, 400);
+
+  const profileHandler = getHandler(terrainRouter, 'post', '/api/terrain/profile');
+  const resBadProfile = makeRes();
+  await profileHandler({ body: { coordinates: [[999, 21.6], [105.8, 21.6]] } }, resBadProfile, (e) => { throw e; });
+  assert.equal(resBadProfile.state.statusCode, 400);
+
+  const resGoodProfile = makeRes();
+  await profileHandler({ body: { coordinates: [[105.8, 21.6], [105.83, 21.62]], samples: 15 } }, resGoodProfile, (e) => { throw e; });
+  assert.equal(resGoodProfile.state.statusCode, 200);
+  assert.equal(resGoodProfile.state.body.ready, true);
+  assert.equal(resGoodProfile.state.body.samples.length, 15);
+  assert.equal('forest_summary' in resGoodProfile.state.body, false);
+
+  const resBadForestRange = makeRes();
+  await profileHandler({ body: { coordinates: [[105.8, 21.6], [105.83, 21.62]], from: 2025, to: 2017 } }, resBadForestRange, (e) => { throw e; });
+  assert.equal(resBadForestRange.state.statusCode, 400);
+
+  const resForestProfile = makeRes();
+  await profileHandler({ body: { coordinates: [[105.75, 21.65], [105.82, 21.59]], samples: 20, from: 2017, to: 2025 } }, resForestProfile, (e) => { throw e; });
+  assert.equal(resForestProfile.state.statusCode, 200);
+  assert.equal(resForestProfile.state.body.ready, true);
+  assert.ok(resForestProfile.state.body.forest_summary);
+  assert.equal(resForestProfile.state.body.forest_summary.from, 2017);
+  assert.equal(resForestProfile.state.body.forest_summary.to, 2025);
+  const sumPct = resForestProfile.state.body.forest_summary.stable_pct
+    + resForestProfile.state.body.forest_summary.loss_pct
+    + resForestProfile.state.body.forest_summary.gain_pct
+    + resForestProfile.state.body.forest_summary.none_pct;
+  assert.ok(sumPct >= 99.5 && sumPct <= 100.5);
+
+  const terrainStatsPendingPool = {
+    async query(sql) {
+      if (sql.includes('to_regclass')) return { rows: [{ exists: false }] };
+      return { rows: [] };
+    }
+  };
+  const terrainStatsRouterPending = createTerrainRouter({ pool: terrainStatsPendingPool });
+  const statsPendingHandler = getHandler(terrainStatsRouterPending, 'get', '/api/terrain/stats');
+  const resStatsPending = makeRes();
+  await statsPendingHandler({ query: {} }, resStatsPending, (e) => { throw e; });
+  assert.equal(resStatsPending.state.statusCode, 200);
+  assert.equal(resStatsPending.state.body.ready, false);
+  assert.equal(resStatsPending.state.body.pending_table, 'dia_hinh');
+
+  const terrainStatsReadyPool = {
+    async query(sql, params) {
+      if (sql.includes('to_regclass')) return { rows: [{ exists: true }] };
+      assert.deepEqual(params, ['05431']);
+      return { rows: [{ ma_xa: '05431', ten_xa: 'Xã Test', do_cao_min: 20, do_cao_max: 450, do_cao_tb: 120, do_doc_tb: 11.5 }] };
+    }
+  };
+  const terrainStatsRouterReady = createTerrainRouter({ pool: terrainStatsReadyPool });
+  const statsReadyHandler = getHandler(terrainStatsRouterReady, 'get', '/api/terrain/stats');
+  const resStatsReady = makeRes();
+  await statsReadyHandler({ query: { ma_xa: '05431' } }, resStatsReady, (e) => { throw e; });
+  assert.equal(resStatsReady.state.statusCode, 200);
+  assert.equal(resStatsReady.state.body.ready, true);
+  assert.equal(resStatsReady.state.body.data.length, 1);
 
   // 4. system/data-status: guest omits database and internal tables; admin includes them
   const sysPool = {
@@ -1674,4 +1719,408 @@ test('applyGeoJsonImport chunks inserts (500/chunk), applies ST_Force2D, and run
   assert.equal(inserts.length, 2);
   assert.ok(inserts[0].sql.includes('ST_Force2D'));
   assert.equal(executed.filter((q) => q.sql.includes('UPDATE "dan_cu" t SET maxa = s.ma_xa')).length, 1);
+});
+
+test('bearingToDirection and formatNearestSummary format Vietnamese field labels cleanly', () => {
+  assert.equal(bearingToDirection(0), 'Bắc');
+  assert.equal(bearingToDirection(45), 'Đông Bắc');
+  assert.equal(bearingToDirection(90), 'Đông');
+  assert.equal(bearingToDirection(225), 'Tây Nam');
+  assert.equal(bearingToDirection(359), 'Bắc');
+  assert.equal(bearingToDirection(null), null);
+
+  assert.equal(formatNearestSummary(null), null);
+  assert.equal(
+    formatNearestSummary({
+      settlement: { name: 'xóm Tân Sơn', distance_m: 340, direction: 'Đông Bắc' },
+      waterway: { name: 'suối Đá', distance_m: 180, direction: 'Tây' },
+      road: { name: 'Quốc lộ 37', distance_m: 1620, direction: 'Nam' },
+      mountain: null
+    }),
+    'Cách xóm Tân Sơn ~340 m (Đông Bắc) · suối Đá ~180 m · Quốc lộ 37 ~1,6 km'
+  );
+  assert.equal(
+    formatNearestSummary({
+      settlement: { name: 'thôn A', distance_m: 1200, direction: 'Bắc' },
+      waterway: { name: 'suối Bản Slấng', distance_m: 0, direction: null }
+    }),
+    'Cách thôn A ~1,2 km (Bắc) · suối Bản Slấng (tiếp giáp)'
+  );
+});
+
+test('computeDistanceBins computes exact Euclidean distance bins and handles empty rows', () => {
+  const w = 10;
+  const h = 10;
+  const seed = new Uint8Array(w * h);
+  seed[0] = 1; // (0,0)
+  const cosLat = new Float64Array(h).fill(1);
+  // Mỗi pixel = 100 m; ngưỡng [250, 500, 1000]
+  const bins = computeDistanceBins(w, h, seed, 100, cosLat, [250, 500, 1000]);
+  assert.equal(bins[0], 0); // 0 m < 250
+  assert.equal(bins[2], 0); // 200 m < 250
+  assert.equal(bins[3], 1); // 300 m in [250, 500)
+  assert.equal(bins[3 * w + 4], 2); // 500 m (3-4-5 triangle) -> bin 2 ([500, 1000))
+  assert.equal(bins[9 * w + 9], 3); // ~1272.8 m >= 1000
+
+  const emptyBins = computeDistanceBins(w, h, new Uint8Array(w * h), 100, cosLat, [250, 500, 1000]);
+  assert.equal(emptyBins[0], 3);
+  assert.equal(emptyBins[w * h - 1], 3);
+});
+
+test('getForestAnalytics returns pending when table missing and aggregates rows accurately', async () => {
+  const missingRes = await getForestAnalytics({
+    async query() { return { rows: [{ exists: false }] }; }
+  });
+  assert.equal(missingRes.ready, false);
+
+  const mockMatrix = Array.from({ length: 7 }, () => new Array(5).fill(0));
+  mockMatrix[4][3] = 10; // >=500m & 25-35° (Rất cao)
+  mockMatrix[1][3] = 5;  // 50-150m & 25-35° (Cao)
+  const mockPool = {
+    async query(sql) {
+      if (sql.includes('to_regclass')) return { rows: [{ exists: true }] };
+      return {
+        rows: [
+          {
+            ma_xa: '01',
+            ten_xa: 'Xã A',
+            dt_mat_rong_ha: 20,
+            dt_tang_rong_ha: 8,
+            dt_uu_tien_rat_cao_ha: 10,
+            dt_uu_tien_cao_ha: 5,
+            ma_tran_doc_cao: mockMatrix,
+            phan_bo_kc_duong: { '<500m': 8, '500m-1km': 4, '1-2km': 4, '2-5km': 2, '>5km': 2 },
+            phan_bo_kc_dan_cu: { '<250m': 2, '250-500m': 6, '500m-1km': 8, '1-2km': 2, '>2km': 2 }
+          }
+        ]
+      };
+    }
+  };
+  const agg = await getForestAnalytics(mockPool, { fromYear: 2017, toYear: 2025 });
+  assert.equal(agg.ready, true);
+  assert.equal(agg.summary.loss_ha, 20);
+  assert.equal(agg.summary.priority_very_high_ha, 10);
+  assert.equal(agg.summary.priority_high_ha, 5);
+  assert.equal(agg.summary.priority_total_ha, 15);
+  assert.equal(agg.summary.steep_ge25_ha, 15);
+  assert.equal(agg.summary.elev_ge500_ha, 10);
+  assert.equal(agg.top_priority_communes.length, 1);
+  assert.equal(agg.distance.road_bins[0].ha, 8);
+  assert.equal(agg.distance.settlement_bins[2].pct, 40);
+});
+
+test('GET /api/forest/analytics validates from < to and rejects invalid ranges', async () => {
+  const router = createForestRouter({
+    pool: { async query() { return { rows: [{ exists: false }] }; } }
+  });
+  const layer = router.stack.find((l) => l.route && l.route.path === '/api/forest/analytics');
+  assert.ok(layer);
+  const handler = layer.route.stack[0].handle;
+
+  const makeRes = () => {
+    const state = { status: 200, body: null };
+    return {
+      state,
+      status(c) { state.status = c; return this; },
+      json(b) { state.body = b; return this; }
+    };
+  };
+
+  const resBad = makeRes();
+  await handler({ query: { from: '2025', to: '2025' } }, resBad, (e) => { throw e; });
+  assert.equal(resBad.state.status, 400);
+
+  const resPending = makeRes();
+  await handler({ query: { from: '2018', to: '2024' } }, resPending, (e) => { throw e; });
+  assert.equal(resPending.state.status, 200);
+  assert.equal(resPending.state.body.ready, false);
+});
+
+test('getForestHotspots and GET /api/forest/hotspots support loss/gain, validate kind, and deduplicate spatially', async () => {
+  const missing = await getForestHotspots({
+    async query() { return { rows: [{ exists: false }] }; }
+  });
+  assert.equal(missing.ready, false);
+
+  const mockPool = {
+    async query(sql, params) {
+      if (sql.includes('to_regclass')) return { rows: [{ exists: true }] };
+      assert.equal(params[0], 2017);
+      assert.equal(params[1], 2025);
+      assert.equal(params[2], 'gain');
+      return {
+        rows: [
+          {
+            id: 42,
+            from: 2017,
+            to: 2025,
+            kind: 'gain',
+            ma_xa: '01864',
+            ten_xa: 'Xã Trung Hội',
+            lng: 105.636,
+            lat: 21.87,
+            area_ha: 82.51,
+            steep_pct: 5.2,
+            high_elev_pct: 0,
+            dominant_elev_band: '50–150 m',
+            dominant_slope_band: '5–15°'
+          }
+        ]
+      };
+    }
+  };
+  const res = await getForestHotspots(mockPool, { fromYear: 2017, toYear: 2025, kind: 'gain', limit: 5 });
+  assert.equal(res.ready, true);
+  assert.equal(res.kind, 'gain');
+  assert.equal(res.data.length, 1);
+  assert.equal(res.data[0].rank, 1);
+  assert.equal(res.data[0].area_ha, 82.51);
+
+  // Khử trùng lặp không gian: 2 điểm cách < 1500 m ở cấp tỉnh bị tách sau điểm thứ 3 ở xa
+  const dedupPool = {
+    async query(sql) {
+      if (sql.includes('to_regclass')) return { rows: [{ exists: true }] };
+      return {
+        rows: [
+          { id: 1, kind: 'loss', lng: 105.58, lat: 22.65, area_ha: 50 },
+          { id: 2, kind: 'loss', lng: 105.582, lat: 22.652, area_ha: 40 },
+          { id: 3, kind: 'loss', lng: 105.62, lat: 22.68, area_ha: 30 }
+        ]
+      };
+    }
+  };
+  const dedupRes = await getForestHotspots(dedupPool, { fromYear: 2017, toYear: 2025, kind: 'loss', limit: 2 });
+  assert.deepEqual(dedupRes.data.map((d) => d.id), [1, 3]);
+
+  const router = createForestRouter({
+    pool: { async query() { return { rows: [{ exists: false }] }; } }
+  });
+  const layer = router.stack.find((l) => l.route && l.route.path === '/api/forest/hotspots');
+  assert.ok(layer);
+  const handler = layer.route.stack[0].handle;
+  const makeRes = () => {
+    const state = { status: 200, body: null };
+    return {
+      state,
+      status(c) { state.status = c; return this; },
+      json(b) { state.body = b; return this; }
+    };
+  };
+  const badRange = makeRes();
+  await handler({ query: { from: '2024', to: '2024' } }, badRange, (e) => { throw e; });
+  assert.equal(badRange.state.status, 400);
+
+  const badKind = makeRes();
+  await handler({ query: { from: '2017', to: '2025', kind: 'priority' } }, badKind, (e) => { throw e; });
+  assert.equal(badKind.state.status, 400);
+});
+
+test('findPlacesInBuffer and GET /api/forest/buffer-places validate radius, use bbox+ST_DWithin+tendiadanh, and aggregate totals', async () => {
+  const captured = [];
+  const mockPool = {
+    async query(sql, params) {
+      if (sql.includes('to_regclass')) return { rows: [{ exists: true }] };
+      captured.push({ sql, params });
+      if (sql.includes('FROM "dan_cu"')) {
+        return {
+          rows: [
+            {
+              id: 11,
+              name: 'thôn A',
+              distance_m: 420,
+              lng: 105.78,
+              lat: 21.44,
+              geometry: { type: 'Point', coordinates: [105.78, 21.44] },
+              total_count: 2
+            }
+          ]
+        };
+      }
+      if (sql.includes('FROM "tv_tuyen"')) {
+        return {
+          rows: [
+            {
+              id: 21,
+              name: 'suối B',
+              distance_m: 850,
+              lng: 105.775,
+              lat: 21.442,
+              geometry: { type: 'MultiLineString', coordinates: [[[105.77, 21.44], [105.78, 21.445]]] },
+              total_count: 1
+            }
+          ]
+        };
+      }
+      return { rows: [] };
+    }
+  };
+
+  const out = await findPlacesInBuffer(mockPool, 105.778, 21.44, 5000);
+  assert.equal(out.ready, true);
+  assert.equal(out.radius_m, 5000);
+  assert.equal(out.total, 3);
+  assert.equal(out.groups.dan_cu.total, 2);
+  assert.equal(out.groups.dan_cu.items[0].name, 'thôn A');
+  assert.equal(out.groups.tv_tuyen.items[0].source_table, 'tv_tuyen');
+  assert.equal(captured.length, 7);
+  for (const q of captured) {
+    assert.ok(q.sql.includes('ST_MakeEnvelope'));
+    assert.ok(q.sql.includes('ST_DWithin'));
+    assert.ok(q.sql.includes('tendiadanh'));
+    assert.ok(!q.sql.includes('tt_diadanh'));
+  }
+
+  const badOut = await findPlacesInBuffer(mockPool, 105.778, 21.44, 25000);
+  assert.equal(badOut.ready, false);
+
+  const router = createForestRouter({ pool: mockPool });
+  const layer = router.stack.find((l) => l.route && l.route.path === '/api/forest/buffer-places');
+  assert.ok(layer);
+  const handler = layer.route.stack[0].handle;
+  const makeRes = () => {
+    const state = { status: 200, body: null };
+    return {
+      state,
+      status(c) { state.status = c; return this; },
+      json(b) { state.body = b; return this; }
+    };
+  };
+
+  for (const query of [
+    { lng: '105.778', lat: '21.44', radius_m: '0' },
+    { lng: '105.778', lat: '21.44', radius_m: '10001' },
+    { lng: '', lat: '21.44', radius_m: '1000' }
+  ]) {
+    const r = makeRes();
+    await handler({ query }, r, (e) => { throw e; });
+    assert.equal(r.state.status, 400);
+  }
+
+  const okRes = makeRes();
+  await handler({ query: { lng: '105.778', lat: '21.44', radius_m: '5000' } }, okRes, (e) => { throw e; });
+  assert.equal(okRes.state.status, 200);
+  assert.equal(okRes.state.body.ready, true);
+  assert.equal(okRes.state.body.total, 3);
+});
+
+test('POST /api/auth/change-password validates current password, updates hash, and preserves session', async () => {
+  const initialHash = await hashPassword('oldSecret1');
+  let storedHash = initialHash;
+  let clearedSession = false;
+
+  const pool = {
+    async query(sql, params) {
+      if (sql.includes('to_regclass')) return { rows: [{ exists: true }] };
+      if (sql.includes('SELECT id, password_hash, trang_thai')) {
+        return { rows: [{ id: 7, password_hash: storedHash, trang_thai: 'hoat_dong' }] };
+      }
+      if (sql.includes('UPDATE nguoi_dung SET password_hash')) {
+        if (sql.includes('active_session_id')) clearedSession = true;
+        storedHash = params[0];
+        return { rowCount: 1, rows: [] };
+      }
+      return { rows: [] };
+    }
+  };
+
+  const rateStub = { check: () => true, record: () => {}, reset: () => {} };
+  const passLimiter = (req, res, next) => next();
+  const router = createAuthRouter({ pool, verifyKeyLimiter: rateStub, adminWriteLimiter: passLimiter, sessionHub: null });
+  const layer = router.stack.find((l) => l.route && l.route.path === '/api/auth/change-password' && l.route.methods.post);
+  assert.ok(layer);
+  const handler = layer.route.stack[layer.route.stack.length - 1].handle;
+
+  const makeRes = () => {
+    const state = { status: 200, body: null };
+    return {
+      state,
+      status(c) { state.status = c; return this; },
+      json(b) { state.body = b; return this; }
+    };
+  };
+
+  // 1. Chưa đăng nhập -> 401
+  const r401 = makeRes();
+  await handler({ ip: '127.0.0.1', body: { current_password: 'oldSecret1', new_password: 'newSecret2' } }, r401, (e) => { throw e; });
+  assert.equal(r401.state.status, 401);
+
+  // 2. Mật khẩu mới quá ngắn -> 400
+  const rShort = makeRes();
+  await handler({ ip: '127.0.0.1', authUser: { id: 7 }, body: { current_password: 'oldSecret1', new_password: '123' } }, rShort, (e) => { throw e; });
+  assert.equal(rShort.state.status, 400);
+
+  // 3. Trùng mật khẩu cũ -> 400
+  const rSame = makeRes();
+  await handler({ ip: '127.0.0.1', authUser: { id: 7 }, body: { current_password: 'oldSecret1', new_password: 'oldSecret1' } }, rSame, (e) => { throw e; });
+  assert.equal(rSame.state.status, 400);
+
+  // 4. Sai mật khẩu hiện tại -> 400
+  const rWrong = makeRes();
+  await handler({ ip: '127.0.0.1', authUser: { id: 7 }, body: { current_password: 'wrongPass', new_password: 'newSecret2' } }, rWrong, (e) => { throw e; });
+  assert.equal(rWrong.state.status, 400);
+
+  // 5. Đổi thành công -> 200, hash mới khớp, không ngắt phiên hiện tại
+  const rOk = makeRes();
+  await handler({ ip: '127.0.0.1', authUser: { id: 7 }, body: { current_password: 'oldSecret1', new_password: 'newSecret2' } }, rOk, (e) => { throw e; });
+  assert.equal(rOk.state.status, 200);
+  assert.equal(rOk.state.body.success, true);
+  assert.equal(clearedSession, false);
+  assert.equal(await verifyPassword('newSecret2', storedHash), true);
+  assert.equal(await verifyPassword('oldSecret1', storedHash), false);
+});
+
+test('POST /api/auth/login locks out after 5 wrong attempts per username without affecting other users on same IP', async () => {
+  const prevSecret = process.env.AUTH_TOKEN_SECRET;
+  process.env.AUTH_TOKEN_SECRET = 'test_secret_lockout_per_user';
+  try {
+    const { hashPassword } = require('../utils/authToken');
+    const { createAuthRouter } = require('../routes/auth');
+    const hashA = await hashPassword('passA123');
+    const hashB = await hashPassword('passB123');
+    const users = {
+      user_a: { id: 1, username: 'user_a', password_hash: hashA, ho_ten: 'User A', vai_tro: 'dia_chinh', ma_xa: null, trang_thai: 'hoat_dong', active_session_id: null, session_last_seen: null },
+      user_b: { id: 2, username: 'user_b', password_hash: hashB, ho_ten: 'User B', vai_tro: 'dia_chinh', ma_xa: null, trang_thai: 'hoat_dong', active_session_id: null, session_last_seen: null }
+    };
+    const pool = {
+      async query(sql, params) {
+        if (sql.includes('to_regclass')) return { rows: [{ exists: true }] };
+        if (sql.includes('SELECT id, username, password_hash')) {
+          const u = users[params[0]];
+          return { rows: u ? [u] : [] };
+        }
+        if (sql.includes('UPDATE nguoi_dung')) {
+          return { rows: [{ id: params[1] }] };
+        }
+        return { rows: [] };
+      }
+    };
+    const verifyKeyLimiter = createRateLimiter({ name: 'verify-key-test', windowMs: 5 * 60 * 1000, maxAttempts: 5 });
+    const router = createAuthRouter({ pool, verifyKeyLimiter, adminWriteLimiter: (req, res, next) => next() });
+    const layer = router.stack.find((l) => l.route && l.route.path === '/api/auth/login' && l.route.methods.post);
+    const handler = layer.route.stack[layer.route.stack.length - 1].handle;
+    const makeRes = () => {
+      const state = { status: 200, body: null };
+      return { state, status(c) { state.status = c; return this; }, json(b) { state.body = b; return this; } };
+    };
+
+    for (let i = 0; i < 5; i += 1) {
+      const r = makeRes();
+      await handler({ ip: '10.0.0.5', body: { username: 'user_a', password: 'wrong' } }, r, (e) => { throw e; });
+      assert.equal(r.state.status, 401);
+    }
+
+    // Lần 6 của user_a (kể cả đúng mật khẩu) phải bị 429
+    const rLocked = makeRes();
+    await handler({ ip: '10.0.0.5', body: { username: 'user_a', password: 'passA123' } }, rLocked, (e) => { throw e; });
+    assert.equal(rLocked.state.status, 429);
+
+    // user_b trên cùng IP vẫn đăng nhập bình thường
+    const rOther = makeRes();
+    await handler({ ip: '10.0.0.5', body: { username: 'user_b', password: 'passB123' } }, rOther, (e) => { throw e; });
+    assert.equal(rOther.state.status, 200);
+    assert.equal(rOther.state.body.success, true);
+  } finally {
+    if (prevSecret === undefined) delete process.env.AUTH_TOKEN_SECRET;
+    else process.env.AUTH_TOKEN_SECRET = prevSecret;
+  }
 });

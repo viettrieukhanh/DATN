@@ -2,7 +2,7 @@ const express = require('express');
 const { isPlaceTable, normalizeTableName, buildValidNameCondition, buildNameExpr } = require('../utils/placeTables');
 const { tableExists } = require('../utils/dbHelpers');
 
-const MAX_CACHE_ENTRIES = 800;
+const MAX_CACHE_ENTRIES = 2500;
 const tileCache = new Map();
 
 function invalidatePlaceTilesCache(tableName) {

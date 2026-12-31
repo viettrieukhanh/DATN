@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f766e" />
   <link rel="manifest" href="/admin/manifest.json" />
   <title>Phân hệ Quản trị &amp; Xử lý Địa danh — WebGIS Thái Nguyên</title>
-  <link rel="stylesheet" href="/admin/admin.css" />
+  <link rel="stylesheet" href="/admin/admin.css?v=20261228" />
   <style>.hidden{display:none!important}</style>
 </head>
 <body class="bg-background text-textPrimary min-h-screen flex flex-col">
@@ -29,36 +29,18 @@
   </header>
 
   <main class="max-w-7xl w-full mx-auto px-4 py-6 space-y-6 flex-1">
-    <!-- Màn hình đăng nhập (khi chưa có phiên bien_tap / quan_tri) -->
-    <section id="login-section" class="max-w-md mx-auto bg-surface border border-surfaceHighlight rounded-2xl p-6 shadow-sm space-y-4">
-      <div>
-        <h2 class="text-base font-bold">Đăng nhập cổng nội bộ</h2>
-        <p class="text-xs text-textSecondary mt-1">Chỉ dành cho tài khoản <strong>Xử lý địa danh (bien_tap)</strong>, <strong>Cán bộ quản lý (quan_ly)</strong> và <strong>Quản trị viên (quan_tri)</strong>. Tài khoản do Quản trị viên cấp.</p>
-      </div>
-      <form id="login-form" class="space-y-3 text-xs">
-        <div>
-          <label class="block font-medium text-textSecondary mb-1">Tên đăng nhập</label>
-          <input id="login-username" type="text" required placeholder="VD: admin hoặc bientap"
-            class="w-full h-9 px-3 rounded-lg border border-surfaceHighlight bg-background focus:outline-none focus:border-primary" />
-        </div>
-        <div>
-          <label class="block font-medium text-textSecondary mb-1">Mật khẩu</label>
-          <input id="login-password" type="password" required placeholder="••••••••"
-            class="w-full h-9 px-3 rounded-lg border border-surfaceHighlight bg-background focus:outline-none focus:border-primary" />
-        </div>
-        <p id="login-err" class="hidden text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5"></p>
-        <div id="force-login-box" class="hidden flex gap-2">
-          <button id="force-login-btn" type="button" class="flex-1 h-9 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700">
-            Đăng nhập &amp; Ngắt phiên cũ
-          </button>
-          <button id="force-cancel-btn" type="button" class="px-3 h-9 rounded-lg border border-surfaceHighlight bg-background text-textSecondary font-medium hover:bg-surfaceSubtle">
-            Hủy
-          </button>
-        </div>
-        <button id="login-submit-btn" type="submit" class="w-full h-9 rounded-lg bg-primary text-white font-semibold hover:opacity-90">
-          Đăng nhập
+    <!-- Thẻ lỗi kết nối tạm thời khi kiểm tra phiên -->
+    <section id="portal-error-section" class="hidden max-w-md mx-auto bg-surface border border-surfaceHighlight rounded-2xl p-6 shadow-sm space-y-3 text-xs">
+      <h2 class="text-base font-bold">Không thể kết nối máy chủ</h2>
+      <p id="portal-error-msg" class="text-textSecondary leading-relaxed"></p>
+      <div class="flex gap-2 pt-1">
+        <button id="portal-retry-btn" type="button" class="flex-1 h-9 rounded-lg bg-primary text-white font-semibold hover:opacity-90">
+          Thử lại
         </button>
-      </form>
+        <a id="portal-error-back-link" href="/" class="h-9 px-3 rounded-lg border border-surfaceHighlight bg-background hover:bg-surfaceSubtle text-textPrimary font-medium flex items-center">
+          ← Quay lại Bản đồ WebGIS
+        </a>
+      </div>
     </section>
 
     <!-- Nội dung chính sau khi đăng nhập -->
@@ -354,7 +336,6 @@
               <option value="bien_tap">Xử lý địa danh (ArcGIS)</option>
               <option value="quan_ly">Cán bộ quản lý (Phê duyệt)</option>
               <option value="kiem_lam">Kiểm lâm</option>
-              <option value="giao_vien">Chỉ xem</option>
               <option value="quan_tri">Quản trị</option>
             </select>
           </div>
@@ -377,7 +358,6 @@
               <option value="bien_tap">Xử lý địa danh</option>
               <option value="quan_ly">Cán bộ quản lý</option>
               <option value="kiem_lam">Kiểm lâm</option>
-              <option value="giao_vien">Chỉ xem</option>
               <option value="quan_tri">Quản trị</option>
             </select>
           </div>
@@ -427,7 +407,6 @@
             <option value="bien_tap">Xử lý địa danh (ArcGIS)</option>
             <option value="quan_ly">Cán bộ quản lý (Phê duyệt)</option>
             <option value="kiem_lam">Kiểm lâm</option>
-            <option value="giao_vien">Chỉ xem</option>
             <option value="quan_tri">Quản trị</option>
           </select>
           <p id="edit-user-role-note" class="mt-1 text-[11px] text-textSecondary"></p>
@@ -486,6 +465,6 @@
     </div>
   </div>
 
-  <script src="/admin/admin.js" defer></script>
+  <script src="/admin/admin.js?v=20261228" defer></script>
 </body>
 </html>

@@ -1,9 +1,8 @@
-const { isValidAdminKey, getConfiguredAdminKey, isLoopbackAddress } = require('./security');
 const { verifyAuthToken, isSessionActive, getSessionTtlMs } = require('../utils/authToken');
 const { tableExists } = require('../utils/dbHelpers');
 
-const USER_ROLES = Object.freeze(['dia_chinh', 'bien_tap', 'quan_ly', 'kiem_lam', 'quan_tri', 'giao_vien']);
-const DEFAULT_ROLE = 'giao_vien';
+const USER_ROLES = Object.freeze(['dia_chinh', 'bien_tap', 'quan_ly', 'kiem_lam', 'quan_tri']);
+const DEFAULT_ROLE = 'khach';
 
 const SESSION_ERROR_MESSAGES = Object.freeze({
   SESSION_REPLACED: 'Cảnh báo: Tài khoản của bạn vừa được đăng nhập từ thiết bị hoặc trình duyệt khác. Phiên làm việc tại đây đã kết thúc.',
@@ -77,25 +76,11 @@ function createAttachAuthMiddleware(pool) {
 
 /**
  * Phân quyền chặt cho API thực tế: bắt buộc đăng nhập Bearer token hợp lệ (tránh giả mạo x-user-role).
- * Giữ dự phòng x-admin-key hợp lệ cho vai trò quan_tri (hỗ trợ script/công cụ nội bộ).
  */
 function requireAuthRole(allowedRoles) {
   return (req, res, next) => {
     if (req.authUser && allowedRoles.includes(req.authUser.vai_tro)) {
       req.userRole = req.authUser.vai_tro;
-      return next();
-    }
-
-    const fromLoopback = !req.socket || isLoopbackAddress(req.socket.remoteAddress);
-    if (
-      !req.authUser
-      && fromLoopback
-      && allowedRoles.includes('quan_tri')
-      && getConfiguredAdminKey()
-      && isValidAdminKey(req.headers['x-admin-key'])
-    ) {
-      req.userRole = 'quan_tri';
-      req.authUser = { id: null, username: 'admin-key', ho_ten: 'Quản trị viên (Key)', vai_tro: 'quan_tri' };
       return next();
     }
 

@@ -197,11 +197,11 @@ export const CommuneSearch: React.FC = () => {
 
   return (
     <div ref={containerRef} className="relative z-20">
-      <label className="h-9 px-2.5 flex items-center gap-2 rounded-lg bg-[#f4f8f7] border border-[#d8e4e0] focus-within:border-[#0f766e] focus-within:bg-white text-[#475e58] transition-colors">
+      <label className="h-9 px-2.5 flex items-center gap-2 rounded-lg bg-[#f8fafc] border border-[#e6ebf1] focus-within:border-[#047857] focus-within:bg-white text-[#334155] transition-colors">
         {isSearchingPlaces && trimmedQuery.length >= 2 ? (
-          <Loader2 className="w-4 h-4 shrink-0 text-[#0f766e] animate-spin" aria-hidden="true" />
+          <Loader2 className="w-4 h-4 shrink-0 text-[#059669] animate-spin" aria-hidden="true" />
         ) : (
-          <Search className="w-4 h-4 shrink-0 text-[#475e58]" aria-hidden="true" />
+          <Search className="w-4 h-4 shrink-0 text-[#334155]" aria-hidden="true" />
         )}
         <input
           ref={inputRef}
@@ -215,33 +215,33 @@ export const CommuneSearch: React.FC = () => {
           onFocus={() => setIsOpen(true)}
           onKeyDown={handleKeyDown}
           placeholder="Tìm xã, địa danh hoặc tọa độ..."
-          className="w-full bg-transparent text-xs text-[#0f241f] placeholder-[#475e58]/70 focus:outline-none"
+          className="w-full bg-transparent text-xs text-[#1e293b] placeholder-[#475569] focus:outline-none"
         />
       </label>
 
       {isOpen && trimmedQuery.length > 0 && (
-        <div className="absolute left-0 right-0 mt-1.5 bg-white border border-[#d8e4e0] rounded-xl shadow-xl overflow-hidden max-h-80 overflow-y-auto">
+        <div className="ui-slide-down absolute left-0 right-0 mt-1.5 bg-white border border-[#e6ebf1] rounded-xl shadow-xl overflow-hidden max-h-80 overflow-y-auto">
           {entries.length === 0 ? (
-            <div className="px-3 py-3 text-xs text-[#475e58]">
+            <div className="px-3 py-3 text-xs text-[#334155]">
               {isSearchingPlaces ? 'Đang tìm kiếm trên CSDL...' : 'Không tìm thấy xã hoặc địa danh phù hợp.'}
             </div>
           ) : (
             <div>
               {parsedCoord && (
                 <div>
-                  <div className="px-3 py-1.5 bg-[#f4f8f7] border-b border-[#edf4f2] text-[10.5px] font-semibold uppercase tracking-wider text-[#475e58] flex items-center gap-1.5">
-                    <Crosshair className="w-3 h-3 text-[#0f766e]" />
+                  <div className="px-3 py-1.5 bg-[#f8fafc] border-b border-[#f1f5f9] text-[11px] font-medium uppercase tracking-wider text-[#334155] flex items-center gap-1.5">
+                    <Crosshair className="w-3 h-3 text-[#059669]" />
                     Tọa độ (WGS84)
                   </div>
                   <button
                     type="button"
                     onClick={() => handlePick({ kind: 'coord', lat: parsedCoord.lat, lng: parsedCoord.lng })}
                     className={`w-full text-left px-3 py-2 text-xs transition-colors ${
-                      activeIndex === 0 ? 'bg-[#edf4f2] text-[#0f766e]' : 'text-[#0f241f] hover:bg-[#f4f8f7]'
+                      activeIndex === 0 ? 'bg-[#f1f5f9] text-[#059669]' : 'text-[#1e293b] hover:bg-[#f8fafc]'
                     }`}
                   >
                     <div className="font-mono font-semibold">{formatCoordDD(parsedCoord.lat, parsedCoord.lng)}</div>
-                    <div className="text-[10.5px] text-[#475e58] font-mono">
+                    <div className="text-[11px] text-[#334155] font-mono">
                       {formatCoordDMS(parsedCoord.lat, parsedCoord.lng)} · Đi tới vị trí
                     </div>
                   </button>
@@ -250,11 +250,11 @@ export const CommuneSearch: React.FC = () => {
 
               {communeResults.length > 0 && (
                 <div>
-                  <div className="px-3 py-1.5 bg-[#f4f8f7] border-b border-[#edf4f2] text-[10.5px] font-semibold uppercase tracking-wider text-[#475e58] flex items-center gap-1.5">
-                    <Building2 className="w-3 h-3 text-[#0f766e]" />
+                  <div className="px-3 py-1.5 bg-[#f8fafc] border-b border-[#f1f5f9] text-[11px] font-medium uppercase tracking-wider text-[#334155] flex items-center gap-1.5">
+                    <Building2 className="w-3 h-3 text-[#059669]" />
                     Xã / phường ({communeResults.length})
                   </div>
-                  <ul className="divide-y divide-[#edf4f2]">
+                  <ul className="divide-y divide-[#f1f5f9]">
                     {communeResults.map((item, idx) => {
                       const entryIdx = (parsedCoord ? 1 : 0) + idx;
                       return (
@@ -263,11 +263,11 @@ export const CommuneSearch: React.FC = () => {
                             type="button"
                             onClick={() => handlePick({ kind: 'commune', ma_xa: item.ma_xa, ten_xa: item.ten_xa })}
                             className={`w-full text-left px-3 py-2 flex items-center justify-between text-xs transition-colors ${
-                              entryIdx === activeIndex ? 'bg-[#edf4f2] text-[#0f766e] font-medium' : 'text-[#0f241f] hover:bg-[#f4f8f7]'
+                              entryIdx === activeIndex ? 'bg-[#f1f5f9] text-[#059669] font-medium' : 'text-[#1e293b] hover:bg-[#f8fafc]'
                             }`}
                           >
                             <span className="truncate">{item.ten_xa}</span>
-                            <span className="ml-2 text-[10.5px] font-mono text-[#475e58] shrink-0">{item.ma_xa}</span>
+                            <span className="ml-2 text-[11px] font-mono text-[#334155] shrink-0">{item.ma_xa}</span>
                           </button>
                         </li>
                       );
@@ -278,11 +278,11 @@ export const CommuneSearch: React.FC = () => {
 
               {visiblePlaceResults.length > 0 && (
                 <div>
-                  <div className="px-3 py-1.5 bg-[#f4f8f7] border-y border-[#edf4f2] text-[10.5px] font-semibold uppercase tracking-wider text-[#475e58] flex items-center gap-1.5">
+                  <div className="px-3 py-1.5 bg-[#f8fafc] border-y border-[#f1f5f9] text-[11px] font-medium uppercase tracking-wider text-[#334155] flex items-center gap-1.5">
                     <MapPin className="w-3 h-3 text-[#0284c7]" />
                     Địa danh CSDL ({visiblePlaceResults.length})
                   </div>
-                  <ul className="divide-y divide-[#edf4f2]">
+                  <ul className="divide-y divide-[#f1f5f9]">
                     {visiblePlaceResults.map((item, pIdx) => {
                       const entryIdx = (parsedCoord ? 1 : 0) + communeResults.length + pIdx;
                       const meta = PLACE_LAYER_META[item.source_table];
@@ -292,22 +292,22 @@ export const CommuneSearch: React.FC = () => {
                             type="button"
                             onClick={() => handlePick({ kind: 'place', item })}
                             className={`w-full text-left px-3 py-2 flex items-start justify-between gap-2 text-xs transition-colors ${
-                              entryIdx === activeIndex ? 'bg-[#edf4f2] text-[#0f766e]' : 'text-[#0f241f] hover:bg-[#f4f8f7]'
+                              entryIdx === activeIndex ? 'bg-[#f1f5f9] text-[#059669]' : 'text-[#1e293b] hover:bg-[#f8fafc]'
                             }`}
                           >
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
                                 <span
-                                  className="w-2 h-2 rounded-full shrink-0 border border-[#0f241f]/25"
+                                  className="w-2 h-2 rounded-full shrink-0 border border-[#0f172a]/25"
                                   style={{ backgroundColor: meta.color }}
                                 />
                                 <span className="font-medium truncate">{item.ten}</span>
                               </div>
                               {item.ten_xa && (
-                                <p className="text-[10.5px] text-[#475e58] pl-3.5 truncate">{item.ten_xa}</p>
+                                <p className="text-[11px] text-[#334155] pl-3.5 truncate">{item.ten_xa}</p>
                               )}
                             </div>
-                            <span className="px-1.5 py-0.5 rounded bg-[#f4f8f7] border border-[#d8e4e0] text-[10px] text-[#475e58] shrink-0">
+                            <span className="px-1.5 py-0.5 rounded bg-[#f8fafc] border border-[#e6ebf1] text-[11px] text-[#334155] shrink-0">
                               {meta.label}
                             </span>
                           </button>

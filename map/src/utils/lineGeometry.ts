@@ -138,7 +138,7 @@ export function extendLineFromEnd(
   const cleanedAdded = dedupeConsecutive(addedVertices);
   if (parts.length === 0 || cleanedAdded.length === 0) return null;
 
-  // Tìm đoạn dài nhất làm tuyến chính cần nối dài
+  // Tìm đoạn dài nhất làm tuyến chính cần nối đỉnh
   let targetIdx = 0;
   let maxLen = -1;
   parts.forEach((part, idx) => {
